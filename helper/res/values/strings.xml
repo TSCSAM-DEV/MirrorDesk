@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MirrorDesk Bridge</string>
+    <string name="ime_name">MirrorDesk Keyboard</string>
+    <string name="subtype_generic">MirrorDesk text input</string>
+</resources>

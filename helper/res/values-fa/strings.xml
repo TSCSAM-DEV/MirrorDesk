@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MirrorDesk Bridge</string>
+    <string name="ime_name">صفحه‌کلید MirrorDesk</string>
+    <string name="subtype_generic">ورودی متن MirrorDesk</string>
+</resources>

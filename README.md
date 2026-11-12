@@ -1,0 +1,159 @@
+<div align="center">
+
+# MirrorDesk
+
+**Bilingual (English / Persian) Android screen mirroring and control for Windows**
+
+Built on [scrcpy](https://github.com/Genymobile/scrcpy) 5.0.1 · Version 1.2.0 · Apache-2.0
+
+[English](README.md) · [فارسی](README.fa.md)
+
+<img src="docs/screenshots/mirrordesk-en.png" width="360" alt="MirrorDesk waiting for a phone">
+
+</div>
+
+MirrorDesk turns scrcpy into a friendly Windows desktop app. The phone screen is
+embedded directly inside the app window — no separate mirror window — with a
+slim sidebar for navigation, settings, files and logs. The interface is fully
+bilingual (English and Persian, including RTL layout).
+
+## Download
+
+Get the latest build from the [Releases](../../releases/latest) page:
+
+| Asset | Description |
+| --- | --- |
+| `MirrorDesk-Setup-x64.exe` | Windows installer (Start Menu + optional desktop shortcut) |
+| `MirrorDesk-1.2.0.zip` | Portable version — extract and run `MirrorDesk.exe` |
+
+Both packages are self-contained: adb, the scrcpy client, the Android server and
+the companion APK are bundled. The portable build needs no installation; keep
+the files together in one folder.
+
+## Features
+
+- **Embedded phone screen** — the device display lives inside the MirrorDesk
+  window, resizes with it and follows device rotation automatically.
+- **Full keyboard control** — click the phone surface, then type. Text input,
+  special keys and the Windows keyboard layout are forwarded to the device.
+  Persian/Unicode typing works through the bundled companion IME.
+- **Mouse that behaves like a desktop** — the wheel scrolls lists, chats,
+  contacts and settings; **Ctrl + wheel** sends a pinch-to-zoom gesture for
+  games (Clash of Clans, etc.), galleries and maps.
+- **Clipboard sync** — `Ctrl+C`, `Ctrl+V` and `Ctrl+X` for text; paste images,
+  videos and files copied in Windows Explorer or captured with a screenshot.
+  Large transfers show their progress in the log.
+- **Device sidebar** — power, Back, Home, Recents, volume keys, screen off and
+  auto-rotate.
+- **File manager** — browse the phone, download files and upload files.
+- **Audio forwarding** — hear the phone on the PC (Android 11+).
+- **Settings that persist** — language, device, bitrate, resolution, keyboard
+  mode, audio, clipboard, stay-awake, auto-connect, wheel zoom and more.
+- **Bilingual UI** — English and Persian, with correct right-to-left layout.
+- **No root, nothing permanent** — scrcpy's server runs temporarily on the
+  phone; the companion app can be removed at any time.
+
+## Requirements
+
+- **Windows 10 or 11 (64-bit)**
+- **Android 5.0+** phone or tablet with USB debugging enabled
+  (audio forwarding requires Android 11+)
+- A USB data cable (wireless ADB is also supported)
+- On Xiaomi/HyperOS devices, also enable **USB debugging (Security settings)**
+  if the phone does not respond to taps.
+
+## Quick start
+
+1. Download `MirrorDesk-Setup-x64.exe` and install it, or extract the portable
+   zip and run `MirrorDesk.exe`.
+2. On the phone, enable **Developer options** (tap *Settings → About phone →
+   Build number* seven times) and turn on **USB debugging**.
+3. Connect the phone with a USB cable and accept the *Allow USB debugging*
+   prompt.
+4. MirrorDesk detects the device and connects automatically. The phone screen
+   appears inside the window.
+
+If automatic connection is disabled, pick the device in **Settings → Device**
+and press **Connect**, or start the app with:
+
+```bat
+MirrorDesk.exe --connect
+```
+
+### Typing
+
+Click anywhere on the phone surface first; this gives the embedded screen
+keyboard focus. Then type normally. The companion app is installed
+automatically the first time and is used for Unicode (including Persian) text;
+the original phone keyboard is restored when MirrorDesk exits.
+
+### Scrolling and zooming
+
+- **Wheel** — scrolls lists, chats, contacts, settings and any other scrollable
+  view on the phone.
+- **Ctrl + wheel up/down** — pinch zoom in games, galleries, maps and other
+  zoomable screens.
+
+The behavior is enabled by *“Ctrl + mouse wheel zooms; plain wheel scrolls”* in
+Settings (on by default).
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `gui/` | MirrorDesk desktop GUI (Python / PySide6) |
+| `helper/` | Companion Android IME for Unicode text and clipboard transfer |
+| `server/` | scrcpy Android server |
+| `app/` | scrcpy desktop client (C / SDL3) |
+| `scripts/` | Windows build, packaging and installer scripts |
+| `doc/` | Upstream scrcpy documentation |
+
+## Building from source
+
+MirrorDesk uses the upstream scrcpy build for the native client and adds its own
+Android server/helper and Python GUI.
+
+**Prerequisites**
+
+- Windows 10/11 x64
+- [MSYS2](https://www.msys2.org/) UCRT64 with `meson`, `ninja`, SDL3 and the
+  other scrcpy dependencies (see [scrcpy build docs](doc/build.md))
+- Android SDK (build-tools + platform-tools) and JDK 17 (Android Studio's JBR
+  works)
+- Python 3.11+ with `PySide6` and `PyInstaller`
+- [Inno Setup 7](https://jrsoftware.org/isinfo.php) for the installer
+
+**Build steps**
+
+```powershell
+# 1. Native scrcpy client (meson/ninja in MSYS2)
+meson setup build-client
+ninja -C build-client
+
+# 2. Android server and companion APK
+powershell -File scripts\build_server.ps1
+powershell -File scripts\build_helper.ps1
+
+# 3. Python GUI (creates gui\.venv if needed)
+powershell -File scripts\build_gui.ps1
+
+# 4. Portable package + zip + installer
+powershell -File scripts\build_package.ps1 -Zip
+powershell -File scripts\build_installer.ps1
+```
+
+`scripts\build_all.ps1` runs the server, helper, GUI, package and installer
+steps in order. Set `ANDROID_HOME` to your Android SDK if it is not in the
+default location.
+
+## License and credits
+
+MirrorDesk is released under the **Apache License 2.0** (see [LICENSE](LICENSE)).
+
+It is based on [scrcpy](https://github.com/Genymobile/scrcpy) by Genymobile and
+contributors, also licensed under Apache-2.0. The upstream README is kept in
+[README-scrcpy.md](README-scrcpy.md). scrcpy is a separate project; please
+report scrcpy-specific issues upstream.
+
+MirrorDesk is an independent project and is not affiliated with Genymobile,
+Google, Supercell or any device manufacturer.

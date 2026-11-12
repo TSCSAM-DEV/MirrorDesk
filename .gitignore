@@ -1,0 +1,19 @@
+build/
+/dist/
+/build-*/
+/build_*/
+/release-*/
+.idea/
+.gradle/
+/x/
+local.properties
+/scrcpy-server
+
+# MirrorDesk build outputs and local environments
+/out/
+/gui/.venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+*.keystore
