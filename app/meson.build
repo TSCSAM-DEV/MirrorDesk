@@ -99,6 +99,12 @@ else
         'src/sys/unix/file.c',
         'src/sys/unix/process.c',
     ]
+    if host_machine.system() == 'linux'
+        # Local definitions for the glibc symbols the bundled SDL3/FFmpeg
+        # reference with recent version tags, so the binary also starts on
+        # older distributions (see the header of glibc_compat.c).
+        src += [ 'src/glibc_compat.c' ]
+    endif
     if host_machine.system() == 'darwin'
         feature_test_macros += '-D_DARWIN_C_SOURCE'
     endif

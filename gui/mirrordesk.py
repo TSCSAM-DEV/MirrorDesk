@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,9 +24,18 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QTimer,
+    QUrl,
     Signal,
 )
-from PySide6.QtGui import QColor, QCursor, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QCursor,
+    QDesktopServices,
+    QIcon,
+    QPainter,
+    QPalette,
+    QPixmap,
+)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -160,6 +170,22 @@ else:
     _user32 = None
     _kernel32 = None
 
+if not IS_WINDOWS:
+    try:
+        import x11embed
+    except ImportError:  # e.g. running from another directory
+        x11embed = None
+
+    IS_X11 = bool(x11embed and x11embed.is_x11())
+else:
+    x11embed = None
+    IS_X11 = False
+
+# Only Windows (SetParent) and X11 (XReparentWindow) can host another
+# process's window; Wayland cannot, so the phone then keeps its own window.
+CAN_EMBED = IS_WINDOWS or IS_X11
+
+
 ICON_SETTINGS = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 8.96 4.6h.01A1.7 1.7 0 0 0 10 3.05V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg>"""
 ICON_FOLDER = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>"""
 ICON_TERMINAL = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>"""
@@ -228,8 +254,21 @@ def query_rotation(adb: str, serial: str) -> int | None:
 
 
 def app_dir() -> Path:
+    override = os.environ.get("MIRRORDESK_HOME")
     if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
+        folder = Path(sys.executable).resolve().parent
+        if override:
+            return Path(override).resolve()
+        # Linux layout: the GUI bundle sits in gui/ with scrcpy and adb one
+        # level above; on Windows the bundle folder IS the app folder.
+        parent = folder.parent
+        if not IS_WINDOWS and (parent / "scrcpy").exists():
+            return parent
+        return folder
+    if override:
+        # Running from source: MIRRORDESK_HOME points at an assembled package
+        # (out/package/mirrordesk-linux) instead of out/dist.
+        return Path(override).resolve()
     return Path(__file__).resolve().parents[1] / "out" / "dist"
 
 
@@ -282,53 +321,6 @@ class Device:
     @property
     def usable(self) -> bool:
         return self.state == "device"
-
-
-def find_phone_window(pid: int) -> int | None:
-    if not IS_WINDOWS:
-        return None
-    found: list[int] = []
-
-    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-    def callback(hwnd, _lparam):
-        window_pid = ctypes.c_ulong()
-        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(window_pid))
-        if window_pid.value != pid or not _user32.IsWindowVisible(hwnd):
-            return True
-        class_name = ctypes.create_unicode_buffer(80)
-        _user32.GetClassNameW(hwnd, class_name, len(class_name))
-        if "SDL" in class_name.value:
-            found.append(int(hwnd))
-            return False
-        return True
-
-    _user32.EnumWindows(callback, 0)
-    return found[0] if found else None
-
-
-def embed_window(hwnd: int, parent: int, width: int, height: int) -> bool:
-    if not IS_WINDOWS or not hwnd or not parent:
-        return False
-    try:
-        style = _user32.GetWindowLongW(hwnd, GWL_STYLE)
-        style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
-                   | WS_SYSMENU | WS_POPUP)
-        style = (style | WS_CHILD | WS_VISIBLE) & 0xFFFFFFFF
-        _user32.SetWindowLongW(hwnd, GWL_STYLE, style)
-        _user32.SetParent(hwnd, parent)
-        _user32.MoveWindow(hwnd, 0, 0, max(1, width), max(1, height), True)
-        _user32.SetWindowPos(
-            hwnd, 0, 0, 0, max(1, width), max(1, height),
-            SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
-        )
-        return True
-    except Exception:
-        return False
-
-
-def resize_embedded(hwnd: int, width: int, height: int) -> None:
-    if IS_WINDOWS and hwnd and _user32.IsWindow(hwnd):
-        _user32.MoveWindow(hwnd, 0, 0, max(1, width), max(1, height), True)
 
 
 class _Rect(ctypes.Structure):
@@ -541,8 +533,120 @@ def _qt_key_to_vk(key: int) -> int:
     return _QT_KEY_TO_VK.get(key, 0)
 
 
+# --------------------------------------------------------------------- X11
+# On X11 the scrcpy window is reparented into the Qt container, the same
+# technique the Windows build uses with SetParent(). Keyboard and mouse go
+# straight to the scrcpy window (it holds the real X focus once clicked), so
+# no key forwarding is needed. On Wayland there is no cross-process
+# embedding; the phone then stays in its own window (external fallback).
+
+
+def find_phone_window(pid: int) -> int | None:
+    if IS_WINDOWS:
+        found: list[int] = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def callback(hwnd, _lparam):
+            window_pid = ctypes.c_ulong()
+            _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(window_pid))
+            if window_pid.value != pid or not _user32.IsWindowVisible(hwnd):
+                return True
+            class_name = ctypes.create_unicode_buffer(80)
+            _user32.GetClassNameW(hwnd, class_name, len(class_name))
+            if "SDL" in class_name.value:
+                found.append(int(hwnd))
+                return False
+            return True
+
+        _user32.EnumWindows(callback, 0)
+        return found[0] if found else None
+    if not IS_X11:
+        return None
+    # Short poll: poll_embed() is on the GUI thread, so never block here.
+    try:
+        with x11embed.Connection() as c:
+            owned = [w for w in c.top_level_windows() if c.window_pid(w) == pid]
+    except RuntimeError:
+        return None
+    for window in reversed(owned):
+        try:
+            with x11embed.Connection() as c:
+                geo = c.geometry(window)
+        except RuntimeError:
+            return None
+        # SDL creates the window (256x256, unmapped) before it knows the
+        # video size; embedding it in that state leaves it on the root.
+        if geo and geo[3] and geo[2] != (256, 256):
+            return window
+    return None
+
+
+def _x11_call(action) -> bool:
+    """Run `action(connection)` on a short-lived X connection."""
+    if not IS_X11:
+        return False
+    try:
+        with x11embed.Connection() as c:
+            return bool(action(c))
+    except RuntimeError:
+        return False
+
+
+def embed_window(hwnd: int, parent: int, width: int, height: int) -> bool:
+    if not IS_WINDOWS:
+        if not IS_X11 or not hwnd or not parent:
+            return False
+
+        def action(c):
+            ok = c.reparent(hwnd, parent, 0, 0)
+            c.move_resize(hwnd, 0, 0, max(1, width), max(1, height))
+            c.map(hwnd)
+            return ok
+
+        return _x11_call(action)
+    if not hwnd or not parent:
+        return False
+    try:
+        style = _user32.GetWindowLongW(hwnd, GWL_STYLE)
+        style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+                   | WS_SYSMENU | WS_POPUP)
+        style = (style | WS_CHILD | WS_VISIBLE) & 0xFFFFFFFF
+        _user32.SetWindowLongW(hwnd, GWL_STYLE, style)
+        _user32.SetParent(hwnd, parent)
+        _user32.MoveWindow(hwnd, 0, 0, max(1, width), max(1, height), True)
+        _user32.SetWindowPos(
+            hwnd, 0, 0, 0, max(1, width), max(1, height),
+            SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def resize_embedded(hwnd: int, width: int, height: int) -> None:
+    if not IS_WINDOWS:
+        if IS_X11 and hwnd:
+            _x11_call(lambda c: c.move_resize(hwnd, 0, 0, max(1, width), max(1, height)))
+        return
+    if hwnd and _user32.IsWindow(hwnd):
+        _user32.MoveWindow(hwnd, 0, 0, max(1, width), max(1, height), True)
+
+
 def window_size(hwnd: int) -> tuple[int, int] | None:
-    if not IS_WINDOWS or not hwnd or not _user32.IsWindow(hwnd):
+    if not IS_WINDOWS:
+        if not IS_X11 or not hwnd:
+            return None
+        result: list[tuple[int, int]] = []
+
+        def action(c):
+            geo = c.geometry(hwnd)
+            if geo:
+                result.append(geo[2])
+            return True
+
+        return result[0] if _x11_call(action) and result else None
+
+    if not hwnd or not _user32.IsWindow(hwnd):
         return None
 
     class Rect(ctypes.Structure):
@@ -560,13 +664,21 @@ def window_size(hwnd: int) -> tuple[int, int] | None:
 
 
 def show_external(hwnd: int) -> None:
-    if IS_WINDOWS and hwnd and _user32.IsWindow(hwnd):
+    if not IS_WINDOWS:
+        if IS_X11 and hwnd:
+            _x11_call(lambda c: c.map(hwnd))
+        return
+    if hwnd and _user32.IsWindow(hwnd):
         _user32.ShowWindow(hwnd, SW_SHOW)
         _user32.SetForegroundWindow(hwnd)
 
 
 def hide_window(hwnd: int) -> None:
-    if IS_WINDOWS and hwnd and _user32.IsWindow(hwnd):
+    if not IS_WINDOWS:
+        # Nothing to do on X11: the window is embedded as soon as it is
+        # found, and unmapping it would make SDL think it lost the screen.
+        return
+    if hwnd and _user32.IsWindow(hwnd):
         _user32.ShowWindow(hwnd, SW_HIDE)
 
 
@@ -1267,7 +1379,7 @@ class FileManagerDialog(DarkDialog):
         layout.addWidget(self.list_widget, 1)
 
         buttons = QHBoxLayout()
-        self.download_button = QPushButton(T("Download to PC", "دانلود به ویندوز"))
+        self.download_button = QPushButton(T("Download to PC", "دانلود به رایانه"))
         self.download_button.clicked.connect(self.download_selected)
         self.upload_button = QPushButton(T("Send files to phone", "ارسال فایل به گوشی"))
         self.upload_button.clicked.connect(self.upload_files)
@@ -1390,7 +1502,7 @@ class FileManagerDialog(DarkDialog):
             )
             return
         destination = QFileDialog.getExistingDirectory(
-            self, T("Destination folder on the PC", "پوشهٔ مقصد در ویندوز")
+            self, T("Destination folder on the PC", "پوشهٔ مقصد در رایانه")
         )
         if not destination:
             return
@@ -1446,6 +1558,7 @@ class ManagerWindow(QMainWindow):
     log_line = Signal(str)
     helper_status = Signal(str)
     orientation_ready = Signal(object)
+    helper_done = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -1459,12 +1572,14 @@ class ManagerWindow(QMainWindow):
         self.log_line.connect(self.append_output)
         self.helper_status.connect(self._set_helper_status)
         self.orientation_ready.connect(self._on_orientation)
+        self.helper_done.connect(self._on_helper_done)
 
         self.devices: list[Device] = []
         self.original_ime: str | None = None
         self._user_stopped = False
         self._connected_once = False
         self._helper_checked_serial: str | None = None
+        self._helper_done_callback: Callable[[], None] | None = None
         self._embed_started = 0.0
         self.embedded_hwnd: int | None = None
         self.external_hwnd: int | None = None
@@ -1479,6 +1594,9 @@ class ManagerWindow(QMainWindow):
         self._force_connect = "--connect" in sys.argv[1:]
         self._orientation_busy = False
         self._device_landscape = False
+        # Set in closeEvent: queued singleShot callbacks must not touch the
+        # window once the application is tearing down (they crash otherwise).
+        self._closing = False
 
         app_instance = QApplication.instance()
         if app_instance is not None:
@@ -1822,21 +1940,15 @@ class ManagerWindow(QMainWindow):
         dialog.exec()
 
     def show_about(self) -> None:
-        direction = "rtl" if is_rtl() else "ltr"
-        QMessageBox.about(
-            self,
-            T(f"About {APP_NAME}", f"دربارهٔ {APP_NAME}"),
-            f"<div dir='{direction}' style='font-family:Segoe UI'>"
-            f"<h3>{APP_NAME} {APP_VERSION}</h3>"
-            f"<p>{T('Mirror your Android phone on your PC, control it from the desktop, type in any language, and move text, images, and files between both devices.', 'گوشی اندروید را روی رایانه نمایش دهید، از دسکتاپ کنترل کنید، به هر زبان تایپ کنید و متن، تصویر و فایل را بین هر دو دستگاه جابه‌جا کنید.')}</p>"
-            f"<p>{T('A compact phone window designed to stay open beside your other apps.', 'یک پنجرهٔ فشردهٔ گوشی که برای ماندن در کنار سایر برنامه‌ها طراحی شده است.')}</p>"
-            f"</div>",
-        )
+        dialog = AboutDialog(self)
+        dialog.exec()
+
+
 
     # --------------------------------------------------------------- devices
 
     def adb(self) -> str | None:
-        local = self.base / "adb.exe"
+        local = self.base / ("adb.exe" if IS_WINDOWS else "adb")
         if local.exists():
             return str(local)
         return shutil.which("adb")
@@ -1854,8 +1966,10 @@ class ManagerWindow(QMainWindow):
             self._set_status(T("adb not found", "adb پیدا نشد"), "err")
             s.device_hint.setText(
                 T(
-                    "The adb.exe file was not found next to the program.",
-                    "فایل adb.exe در کنار برنامه پیدا نشد.",
+                    "The adb program was not found next to the application."
+                    if IS_WINDOWS
+                    else "The adb program was not found. Install android-tools-adb.",
+                    "فایل adb در کنار برنامه پیدا نشد.",
                 )
             )
             s.device_hint.show()
@@ -2112,7 +2226,7 @@ class ManagerWindow(QMainWindow):
     # ------------------------------------------------------------- orientation
 
     def poll_orientation(self) -> None:
-        if self._orientation_busy or not self.embedded_hwnd:
+        if self._closing or self._orientation_busy or not self.embedded_hwnd:
             return
         if not self.settings_dialog.auto_rotate():
             self.orientation_timer.stop()
@@ -2149,6 +2263,8 @@ class ManagerWindow(QMainWindow):
             QTimer.singleShot(0, self._clamp_to_screen)
 
     def _clamp_to_screen(self) -> None:
+        if self._closing:
+            return
         screen = QApplication.primaryScreen().availableGeometry()
         frame = self.frameGeometry()
         width = max(frame.width(), self.width())
@@ -2209,7 +2325,7 @@ class ManagerWindow(QMainWindow):
         device = self.current_device()
         if not device or not device.usable:
             return
-        exe = self.base / "scrcpy.exe"
+        exe = self.base / ("scrcpy.exe" if IS_WINDOWS else "scrcpy")
         if not exe.exists():
             QMessageBox.critical(
                 self,
@@ -2243,9 +2359,21 @@ class ManagerWindow(QMainWindow):
                 self.original_ime = self._first_non_helper_ime(device.serial)
                 if self.original_ime:
                     self.settings.setValue("original_ime", self.original_ime)
-            self._ensure_helper(device.serial)
         finally:
             QApplication.restoreOverrideCursor()
+        # The companion install can take a while and runs off the GUI thread;
+        # scrcpy is launched once it is done.
+        self._ensure_helper(device.serial, done=lambda: self._launch_scrcpy(device, exe))
+
+    def _launch_scrcpy(self, device: Device, exe: Path) -> None:
+        # The user may have pressed Disconnect while the companion was busy,
+        # or the selected device may have changed. Compare by serial: the
+        # device list is rebuilt on every refresh, so the objects differ.
+        if self.proc.is_running():
+            return
+        selected = self.current_device()
+        if self._user_stopped or not selected or selected.serial != device.serial:
+            return
 
         args = self._build_args(device)
         self.append_output("[manager] " + " ".join([str(exe), *args]))
@@ -2253,7 +2381,13 @@ class ManagerWindow(QMainWindow):
         self._embed_started = time.time()
         self.proc.start(exe, args, self.base)
 
-    def _ensure_helper(self, serial: str) -> None:
+    def _ensure_helper(self, serial: str, done: Callable[[], None] | None = None) -> None:
+        """Install/update the companion app, then call `done` on the GUI thread.
+
+        The adb calls (up to 120 s for the install) run on a worker thread:
+        on the GUI thread they froze the window, and while it is frozen even
+        the close button is ignored.
+        """
         adb = self.adb()
         apk = self.base / "scrcpy-bridge.apk"
         if not adb or not apk.exists():
@@ -2263,8 +2397,15 @@ class ManagerWindow(QMainWindow):
                     "[manager] برنامهٔ همراه در بستهٔ برنامه پیدا نشد.",
                 )
             )
+            if done:
+                done()
             return
+        self._helper_done_callback = done
+        threading.Thread(target=self._helper_worker, args=(adb, apk, serial), daemon=True).start()
 
+    def _helper_worker(self, adb: str, apk: Path, serial: str) -> None:
+        log = self.log_line.emit
+        status = self.helper_status.emit
         installed = False
         version = None
         try:
@@ -2280,25 +2421,27 @@ class ManagerWindow(QMainWindow):
                 match = re.search(r"versionName=([^\s]+)", dump.stdout or "")
                 version = match.group(1) if match else None
         except (OSError, subprocess.TimeoutExpired) as exc:
-            self.append_output(
+            log(
                 T(
                     f"[manager] Could not check the companion: {exc}",
                     f"[manager] بررسی افزونه ناموفق بود: {exc}",
                 )
             )
+            self.helper_done.emit()
             return
 
         if installed and version == HELPER_VERSION:
-            self._set_helper_status(
+            status(
                 T(
                     f"Companion: installed (version {version})",
                     f"افزونه: نصب‌شده (نسخهٔ {version})",
                 )
             )
+            self.helper_done.emit()
             return
         if not self.settings_dialog.auto_update():
             if not installed:
-                self.append_output(
+                log(
                     T(
                         "[manager] The companion is not installed; typing in any "
                         "language and file paste may not work.",
@@ -2307,7 +2450,7 @@ class ManagerWindow(QMainWindow):
                     )
                 )
             else:
-                self.append_output(
+                log(
                     T(
                         f"[manager] The installed companion is version "
                         f"{version or 'unknown'}; automatic updates are off.",
@@ -2315,31 +2458,33 @@ class ManagerWindow(QMainWindow):
                         "به‌روزرسانی خودکار خاموش است.",
                     )
                 )
+            self.helper_done.emit()
             return
 
-        self.append_output(
+        log(
             T(
                 "[manager] Installing the MirrorDesk companion…",
                 "[manager] در حال نصب برنامهٔ همراه MirrorDesk…",
             )
         )
-        self._set_helper_status(T("Companion: installing…", "افزونه: در حال نصب…"))
+        status(T("Companion: installing…", "افزونه: در حال نصب…"))
         try:
             result = hidden_run([adb, "-s", serial, "install", "-r", str(apk)], timeout=120)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            self.append_output(
+            log(
                 T(
                     f"[manager] Companion installation failed: {exc}",
                     f"[manager] نصب افزونه ناموفق بود: {exc}",
                 )
             )
+            self.helper_done.emit()
             return
 
         output = (result.stdout or "") + (result.stderr or "")
         for line in output.strip().splitlines():
-            self.append_output("[manager] " + line.strip())
+            log("[manager] " + line.strip())
         if result.returncode == 0 and "Success" in output:
-            self._set_helper_status(
+            status(
                 T(
                     f"Companion: installed (version {HELPER_VERSION})",
                     f"افزونه: نصب‌شده (نسخهٔ {HELPER_VERSION})",
@@ -2347,12 +2492,18 @@ class ManagerWindow(QMainWindow):
             )
             self._helper_checked_serial = serial
         else:
-            self.append_output(
+            log(
                 T(
                     "[manager] The companion was not installed; continuing without it.",
                     "[manager] نصب افزونه انجام نشد؛ برنامه بدون افزونه ادامه می‌دهد.",
                 )
             )
+        self.helper_done.emit()
+
+    def _on_helper_done(self) -> None:
+        callback, self._helper_done_callback = self._helper_done_callback, None
+        if callback:
+            callback()
 
     def _build_args(self, device: Device) -> list[str]:
         s = self.settings_dialog
@@ -2361,8 +2512,12 @@ class ManagerWindow(QMainWindow):
             device.serial,
             "--window-title",
             PHONE_WINDOW_TITLE,
-            "--window-borderless",
         ]
+        # A borderless window only makes sense once it is embedded; when the
+        # phone keeps its own window (Wayland) it needs a frame to move and
+        # close by.
+        if CAN_EMBED:
+            args.append("--window-borderless")
         bitrate = s.bitrate()
         if bitrate and bitrate != "8M":
             args.append(f"--video-bit-rate={bitrate}")
@@ -2465,6 +2620,13 @@ class ManagerWindow(QMainWindow):
         if self.embedded_hwnd:
             self.embed_timer.stop()
             return
+        if not CAN_EMBED:
+            # Wayland (or no X display): one client cannot place another
+            # client's window inside its own. scrcpy keeps its own window;
+            # do not make the user stare at "Connecting…" for 20 seconds.
+            self.embed_timer.stop()
+            self.show_external_fallback()
+            return
         pid = self.proc.pid
         if pid is None:
             return
@@ -2480,6 +2642,8 @@ class ManagerWindow(QMainWindow):
             self.show_external_fallback()
 
     def do_embed(self, hwnd: int) -> None:
+        if self._closing:
+            return
         container = self.phone_container
         width = container.width()
         height = container.height()
@@ -2554,7 +2718,10 @@ class ManagerWindow(QMainWindow):
     def poll_phone_click(self) -> None:
         """Re-home keyboard focus to the phone after it is clicked."""
         hwnd = self.embedded_hwnd
-        if not (IS_WINDOWS and hwnd):
+        if not hwnd:
+            return
+        if not IS_WINDOWS:
+            # On X11 the embed container takes focus naturally on click.
             return
         try:
             pressed = bool(_user32.GetAsyncKeyState(0x01) & 0x8000)
@@ -2585,7 +2752,11 @@ class ManagerWindow(QMainWindow):
     def _forward_key_event(self, event: QEvent) -> bool:
         """Forward a Qt key event to the embedded scrcpy window."""
         hwnd = self.embedded_hwnd
-        if not (IS_WINDOWS and hwnd):
+        if not hwnd:
+            return False
+        if not IS_WINDOWS:
+            # The embedded scrcpy window holds the real X keyboard focus
+            # once clicked, so it receives keys straight from the X server.
             return False
         down = event.type() == QEvent.Type.KeyPress
         if (
@@ -2634,8 +2805,8 @@ class ManagerWindow(QMainWindow):
         if container is not None and obj is container and event.type() == QEvent.Type.Resize:
             self.resize_embedded_window()
         elif (
-            getattr(self, "embedded_hwnd", None)
-            and IS_WINDOWS
+            IS_WINDOWS
+            and getattr(self, "embedded_hwnd", None)
             and event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease)
             and QApplication.activeModalWidget() is None
             and self._phone_under_cursor()
@@ -2686,7 +2857,7 @@ class ManagerWindow(QMainWindow):
 
     def show_external_fallback(self) -> None:
         self.phone_stack.setCurrentWidget(self.placeholder_page)
-        if not self.external_hwnd:
+        if not self.external_hwnd and CAN_EMBED:
             self.placeholder_title.setText(
                 T("Phone display not found", "تصویر گوشی پیدا نشد")
             )
@@ -2715,8 +2886,11 @@ class ManagerWindow(QMainWindow):
                 "پنجرهٔ جداگانهٔ گوشی را استفاده کنید.",
             )
         )
-        self.fallback_button.show()
-        show_external(self.external_hwnd)
+        if self.external_hwnd:
+            self.fallback_button.show()
+            show_external(self.external_hwnd)
+        else:
+            self.fallback_button.hide()
 
     def raise_phone_window(self) -> None:
         if self.external_hwnd:
@@ -2833,10 +3007,11 @@ class ManagerWindow(QMainWindow):
             )
         )
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            self._ensure_helper(device.serial)
-        finally:
+
+        def finished() -> None:
             QApplication.restoreOverrideCursor()
+
+        self._ensure_helper(device.serial, done=finished)
 
     # ------------------------------------------------------------------- log
 
@@ -2908,6 +3083,7 @@ class ManagerWindow(QMainWindow):
         self.move(x, y)
 
     def closeEvent(self, event) -> None:
+        self._closing = True
         self.refresh_timer.stop()
         self.embed_timer.stop()
         self.size_timer.stop()
@@ -2933,6 +3109,139 @@ class ManagerWindow(QMainWindow):
         if self.settings_dialog.restore_ime():
             self._restore_keyboard(self.original_ime)
         event.accept()
+
+
+
+ABOUT_LINKS = [
+    (
+        "Telegram",
+        "t.me/tscsam",
+        "https://t.me/tscsam",
+        # Telegram paper plane inside a blue circle
+        "#229CD9",
+        "<svg viewBox=\"0 0 24 24\" fill=\"none\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"#229CD9\"/><path d=\"M16.6 7.4 6.9 11.2c-.6.2-.6.6-.1.8l2.4.8 1 2.9c.2.5.4.5.8.1l1.5-1.5 2.5 1.8c.4.3.8.1.9-.4l1.6-7.2c.1-.5-.2-.7-.9-.1z\" fill=\"#fff\"/></svg>",
+    ),
+    (
+        "YouTube",
+        "youtube.com/@tscsam",
+        "https://youtube.com/@tscsam",
+        "#FF0000",
+        "<svg viewBox=\"0 0 24 24\" fill=\"none\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"#FF0000\"/><path d=\"M10 8.5v7l6-3.5-6-3.5z\" fill=\"#fff\"/></svg>",
+    ),
+    (
+        "GitHub",
+        "github.com/TSCSAM-DEV",
+        "https://github.com/TSCSAM-DEV",
+        "#0d1117",
+        "<svg viewBox=\"0 0 24 24\" fill=\"none\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"#0d1117\"/><path fill=\"#fff\" d=\"M12 5.5a6.5 6.5 0 0 0-2.05 12.67c.32.06.44-.14.44-.31v-1.1c-1.8.4-2.18-.86-2.18-.86-.3-.75-.72-.95-.72-.95-.6-.4.04-.4.04-.4.65.05 1 .67 1 .67.57 1 1.5.7 1.87.53.05-.42.22-.7.4-.86-1.44-.17-2.95-.72-2.95-3.2 0-.7.25-1.28.66-1.73-.07-.16-.29-.82.06-1.7 0 0 .54-.17 1.76.66a6.1 6.1 0 0 1 3.2 0c1.22-.83 1.76-.66 1.76-.66.35.88.13 1.54.06 1.7.41.45.66 1.02.66 1.73 0 2.49-1.51 3.03-2.96 3.19.23.2.44.6.44 1.2v1.78c0 .17.12.37.45.31A6.5 6.5 0 0 0 12 5.5z\"/></svg>",
+    ),
+    (
+        "WebSite",
+        "digitkey.online",
+        "https://digitkey.online",
+        "#2b7de9",
+        "<svg viewBox=\"0 0 24 24\" fill=\"none\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"#2b7de9\"/><path stroke=\"#fff\" stroke-width=\"1.4\" fill=\"none\" d=\"M2.5 12h19M12 2.5c2.7 2.5 4 5.9 4 9.5s-1.3 7-4 9.5c-2.7-2.5-4-5.9-4-9.5s1.3-7 4-9.5z\"/></svg>",
+    ),
+]
+
+
+class AboutDialog(DarkDialog):
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(T(f"About {APP_NAME}", f"دربارهٔ {APP_NAME}"))
+        self.setModal(True)
+        self.setFixedWidth(420)
+        self.setLayoutDirection(
+            Qt.LayoutDirection.RightToLeft if is_rtl() else Qt.LayoutDirection.LeftToRight
+        )
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(DialogTitleBar(T("Developer", "سازنده"), self))
+
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(20, 16, 20, 14)
+        layout.setSpacing(12)
+        outer.addWidget(body)
+
+        name = QLabel(f"{APP_NAME} {APP_VERSION}")
+        name.setObjectName("AboutTitle")
+        layout.addWidget(name)
+
+        blurb = QLabel(
+            T(
+                "Built by tscsam. Reach out any time:",
+                "ساخته‌شده توسط tscsam. هر زمان در دسترس هستیم:",
+            )
+        )
+        blurb.setObjectName("Muted")
+        blurb.setWordWrap(True)
+        layout.addWidget(blurb)
+
+        card = QFrame()
+        card.setObjectName("AboutCard")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(4, 4, 4, 4)
+        card_layout.setSpacing(0)
+        for index, (title, subtitle, url, _color, svg) in enumerate(ABOUT_LINKS):
+            if index:
+                separator = QFrame()
+                separator.setObjectName("AboutSeparator")
+                separator.setFixedHeight(1)
+                card_layout.addWidget(separator)
+            row = self._link_row(title, subtitle, url, svg)
+            card_layout.addWidget(row)
+        layout.addWidget(card)
+
+        # MirrorDesk itself is Apache-2.0 (LICENSE); scrcpy is Apache-2.0 too.
+        licence = QLabel(
+            T(
+                f"{APP_NAME} {APP_VERSION} · Apache-2.0 · based on scrcpy {SCRCPY_VERSION}",
+                f"{APP_NAME} {APP_VERSION} · Apache-2.0 · بر پایهٔ scrcpy {SCRCPY_VERSION}",
+            )
+        )
+        licence.setObjectName("AboutLicence")
+        licence.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        licence.setWordWrap(True)
+        layout.addWidget(licence)
+
+    def _link_row(self, title: str, subtitle: str, url: str, svg: str) -> QWidget:
+        row = QFrame()
+        row.setObjectName("AboutRow")
+        row.setCursor(Qt.CursorShape.PointingHandCursor)
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(12, 10, 12, 10)
+        row_layout.setSpacing(12)
+
+        badge = QLabel()
+        badge.setPixmap(svg_pixmap(svg.replace("{color}", ""), 34, ""))
+        badge.setFixedSize(34, 34)
+        badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        row_layout.addWidget(badge)
+
+        text_layout = QVBoxLayout()
+        text_layout.setSpacing(1)
+        title_label = QLabel(title)
+        title_label.setObjectName("AboutLinkTitle")
+        subtitle_label = QLabel(subtitle)
+        subtitle_label.setObjectName("AboutLinkSubtitle")
+        subtitle_label.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        text_layout.addWidget(title_label)
+        text_layout.addWidget(subtitle_label)
+        row_layout.addLayout(text_layout, 1)
+
+        chevron = QLabel()
+        chevron.setPixmap(svg_pixmap(ICON_BACK, 14, "#5c6475"))
+        chevron.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        row_layout.addWidget(chevron)
+
+        def open_link(_event) -> None:
+            QDesktopServices.openUrl(QUrl(url))
+
+        row.mousePressEvent = open_link
+        return row
 
 
 def apply_dark_title_bar(window: QWidget) -> None:
@@ -3079,6 +3388,16 @@ def apply_theme(app: QApplication) -> None:
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
         QToolTip { background: #141821; color: #e6e8ee; border: 1px solid #2a3344; padding: 6px; }
         QMessageBox, QDialog { background: #0b0d12; }
+        QLabel#AboutTitle { font-size: 14pt; font-weight: 800; }
+        QFrame#AboutCard {
+            background: #121722; border: 1px solid #1f2634; border-radius: 12px;
+        }
+        QFrame#AboutRow { background: transparent; border-radius: 10px; }
+        QFrame#AboutRow:hover { background: #1a2130; }
+        QFrame#AboutSeparator { background: #1f2634; border: none; }
+        QLabel#AboutLinkTitle { font-size: 10.5pt; font-weight: 700; color: #f0f3f9; }
+        QLabel#AboutLinkSubtitle { color: #8a93a6; font-size: 9pt; }
+        QLabel#AboutLicence { color: #7c879c; font-size: 9pt; }
         """
     )
 

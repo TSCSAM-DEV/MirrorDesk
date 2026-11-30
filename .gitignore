@@ -12,6 +12,7 @@ local.properties
 # MirrorDesk build outputs and local environments
 /out/
 /gui/.venv/
+/gui/.venv-linux/
 .venv/
 __pycache__/
 *.py[cod]

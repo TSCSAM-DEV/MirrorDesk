@@ -1,6 +1,7 @@
 #!/bin/bash
 set -ex
-cd "$(dirname ${BASH_SOURCE[0]})"
+RELEASE_DIR="$(cd "$(dirname ${BASH_SOURCE[0]})" && pwd)"
+cd "$RELEASE_DIR"
 . build_common
 cd .. # root project dir
 
@@ -36,17 +37,51 @@ done
 unset PKG_CONFIG_PATH
 export PKG_CONFIG_LIBDIR="$DEPS_INSTALL_DIR/lib/pkgconfig:$SYSTEM_PC_DIR"
 
+# Custom CRT entry resolving __libc_start_main with the GLIBC_2.2.5 symbol
+# version (app/src/linux/crtcompat.s), so the binary starts on older
+# distributions; it replaces the stock Scrt1.o on the link line. The object
+# must be linked first, ahead of the CRT the compiler driver adds by default.
+CRT_COMPAT_OBJ="$WORK_DIR/crtcompat.o"
+gcc -c app/src/linux/crtcompat.s -o "$CRT_COMPAT_OBJ"
+
 rm -rf "$LINUX_BUILD_DIR"
 meson setup "$LINUX_BUILD_DIR" \
     -Dc_args="-I$DEPS_INSTALL_DIR/include" \
     -Dc_link_args="-L$DEPS_INSTALL_DIR/lib" \
     --buildtype=release \
     --strip \
-    -Db_lto=true \
+    -Db_lto=false \
     -Dcompile_server=false \
     -Dportable=true \
     -Dstatic=true
 ninja -C "$LINUX_BUILD_DIR"
+
+# Relink with the compatibility CRT first (drops the GLIBC_2.34
+# __libc_start_main reference; see app/src/linux/crtcompat.s).
+(
+    cd "$LINUX_BUILD_DIR"
+    ninja -t commands app/scrcpy | tail -1 | sed \
+        -e "s|^cc |cc $CRT_COMPAT_OBJ -nostartfiles |" \
+        | sh
+)
+
+# The glibc compatibility shim (app/src/glibc_compat.c) has two failure modes
+# that only show up after linking, so both are verified on the final binary.
+SHIM_OBJ="$LINUX_BUILD_DIR/app/scrcpy.p/src_glibc_compat.c.o"
+SHIM_CFLAGS="-std=gnu11 -O2 -D_GNU_SOURCE -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700"
+
+# 1. No shim definition may leak into the dynamic symbol table: the loader
+#    would resolve the wrapper's own versioned reference back to the wrapper
+#    and the first call would loop forever.
+python3 "$RELEASE_DIR/../scripts/check_glibc_shim.py" \
+    "$LINUX_BUILD_DIR/app/scrcpy" "$SHIM_OBJ"
+
+# 2. Actually call every shim family with the real object file. A self-bound
+#    wrapper hangs, so the test runs under a timeout.
+SHIM_TEST="$WORK_DIR/glibc_compat_runtime_test"
+gcc $SHIM_CFLAGS app/tests/shim/glibc_compat_runtime_test.c "$SHIM_OBJ" \
+    -o "$SHIM_TEST" -lm -ldl -pthread
+timeout 60 "$SHIM_TEST"
 
 # libva is loaded at runtime, so that scrcpy also runs where it is not installed
 if readelf -d "$LINUX_BUILD_DIR/app/scrcpy" | grep -qE 'NEEDED.*libva'

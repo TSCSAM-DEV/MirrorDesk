@@ -2,9 +2,9 @@
 
 # MirrorDesk
 
-**Bilingual (English / Persian) Android screen mirroring and control for Windows**
+**Bilingual (English / Persian) Android screen mirroring and control for Windows and Linux**
 
-Built on [scrcpy](https://github.com/Genymobile/scrcpy) 5.0.1 · Version 1.2.0 · Apache-2.0
+Built on [scrcpy](https://github.com/Genymobile/scrcpy) 5.0.1 · Version 1.3.0 · Apache-2.0
 
 [English](README.md) · [فارسی](README.fa.md)
 
@@ -12,10 +12,10 @@ Built on [scrcpy](https://github.com/Genymobile/scrcpy) 5.0.1 · Version 1.2.0 �
 
 </div>
 
-MirrorDesk turns scrcpy into a friendly Windows desktop app. The phone screen is
-embedded directly inside the app window — no separate mirror window — with a
-slim sidebar for navigation, settings, files and logs. The interface is fully
-bilingual (English and Persian, including RTL layout).
+MirrorDesk turns scrcpy into a friendly desktop app for Windows and Linux. The
+phone screen is embedded directly inside the app window — no separate mirror
+window — with a slim sidebar for navigation, settings, files and logs. The
+interface is fully bilingual (English and Persian, including RTL layout).
 
 ## Download
 
@@ -24,11 +24,12 @@ Get the latest build from the [Releases](../../releases/latest) page:
 | Asset | Description |
 | --- | --- |
 | `MirrorDesk-Setup-x64.exe` | Windows installer (Start Menu + optional desktop shortcut) |
-| `MirrorDesk-1.2.0.zip` | Portable version — extract and run `MirrorDesk.exe` |
+| `MirrorDesk-1.3.0.zip` | Windows portable — extract and run `MirrorDesk.exe` |
+| `mirrordesk_1.3.0_amd64.deb` | Linux (Debian/Ubuntu, 64-bit x86) — `sudo apt install ./mirrordesk_1.3.0_amd64.deb` |
 
-Both packages are self-contained: adb, the scrcpy client, the Android server and
-the companion APK are bundled. The portable build needs no installation; keep
-the files together in one folder.
+All packages are self-contained: adb, the scrcpy client, the Android server and
+the companion APK are bundled. The Windows portable build needs no installation;
+keep the files together in one folder.
 
 ## Features
 
@@ -55,17 +56,21 @@ the files together in one folder.
 
 ## Requirements
 
-- **Windows 10 or 11 (64-bit)**
+- **Windows 10 or 11 (64-bit)**, or **Linux (Debian/Ubuntu 64-bit; Ubuntu
+  20.04 and newer, Debian 11 and newer)** with an X11 desktop
 - **Android 5.0+** phone or tablet with USB debugging enabled
   (audio forwarding requires Android 11+)
 - A USB data cable (wireless ADB is also supported)
 - On Xiaomi/HyperOS devices, also enable **USB debugging (Security settings)**
-  if the phone does not respond to taps.
+  and allow **Install via USB** if the phone does not respond to taps or the
+  companion app cannot be installed.
 
 ## Quick start
 
-1. Download `MirrorDesk-Setup-x64.exe` and install it, or extract the portable
-   zip and run `MirrorDesk.exe`.
+1. **Windows:** install `MirrorDesk-Setup-x64.exe` or extract the portable zip
+   and run `MirrorDesk.exe`. **Linux:** install the deb
+   (`sudo apt install ./mirrordesk_1.3.0_amd64.deb`) and start MirrorDesk from
+   the applications menu, or run `mirrordesk`.
 2. On the phone, enable **Developer options** (tap *Settings → About phone →
    Build number* seven times) and turn on **USB debugging**.
 3. Connect the phone with a USB cable and accept the *Allow USB debugging*
@@ -79,6 +84,11 @@ and press **Connect**, or start the app with:
 ```bat
 MirrorDesk.exe --connect
 ```
+
+> **Wayland note:** embedding another application's window is an X11
+> capability. Under a Wayland session MirrorDesk still mirrors and controls
+> the phone, but the phone keeps its own separate window instead of living
+> inside the app.
 
 ### Typing
 
@@ -113,7 +123,7 @@ Settings (on by default).
 MirrorDesk uses the upstream scrcpy build for the native client and adds its own
 Android server/helper and Python GUI.
 
-**Prerequisites**
+**Windows prerequisites**
 
 - Windows 10/11 x64
 - [MSYS2](https://www.msys2.org/) UCRT64 with `meson`, `ninja`, SDL3 and the
@@ -123,7 +133,7 @@ Android server/helper and Python GUI.
 - Python 3.11+ with `PySide6` and `PyInstaller`
 - [Inno Setup 7](https://jrsoftware.org/isinfo.php) for the installer
 
-**Build steps**
+**Windows build steps**
 
 ```powershell
 # 1. Native scrcpy client (meson/ninja in MSYS2)
@@ -145,6 +155,40 @@ powershell -File scripts\build_installer.ps1
 `scripts\build_all.ps1` runs the server, helper, GUI, package and installer
 steps in order. Set `ANDROID_HOME` to your Android SDK if it is not in the
 default location.
+
+**Linux prerequisites** (x86-64)
+
+- build tools: `meson ninja-build cmake nasm pkg-config libtool automake autoconf`
+- SDL/VA-API headers: `libdrm-dev libva-dev libusb-1.0-0-dev` plus the X11/
+  Wayland development packages SDL wants (`libx11-dev libxext-dev libxrandr-dev
+  libxrender-dev libxfixes-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev
+  libasound2-dev libv4l-dev libwayland-dev`)
+- Python 3.8+ with `PySide6` and `PyInstaller` (the bundle's glibc floor is
+  the floor of the distribution you build on — build on the oldest release
+  you want to support)
+- the Windows client can be cross-built from Linux with
+  `gcc-mingw-w64-x86-64`, `libz-mingw-w64-dev` and `mingw-w64-tools`
+
+**Linux build steps**
+
+```bash
+# 1. Native scrcpy client (statically linked; floor GLIBC 2.17)
+bash release/build_linux.sh x86_64
+
+# 2. Android server + companion APK (optional: existing artifacts under
+#    out/server-build and out/helper-build are reused when no SDK is present)
+bash scripts/build_server_helper.sh
+
+# 3. GUI bundle (build on Ubuntu 20.04 for a GLIBC 2.30 floor; building on a
+#    newer release raises the floor to that release's glibc)
+bash scripts/build_gui_linux.sh
+
+# 4. Assemble the portable package and build the deb
+bash scripts/build_linux_package.sh
+VERSION=1.3.0 bash scripts/build_deb.sh
+```
+
+The deb is written to `out/deb/mirrordesk_<version>_amd64.deb`.
 
 ## License and credits
 

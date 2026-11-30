@@ -1,4 +1,54 @@
-# MirrorDesk 1.2.0
+# MirrorDesk 1.3.0
+
+Bilingual (English / Persian) Android screen mirroring and control for
+**Windows and Linux**, built on scrcpy 5.0.1.
+
+---
+
+## English
+
+### What's new in 1.3.0
+
+- **Linux support.** MirrorDesk now runs on Debian/Ubuntu 64-bit desktops
+  (X11). The deb bundles everything — the statically linked scrcpy client,
+  adb, the Android server and the companion APK — and installs to
+  `/opt/mirrordesk` with an applications-menu entry.
+  - The embedded phone screen works like on Windows (the scrcpy window is
+    placed inside the app), including mouse control and the sidebar buttons.
+  - Compatible with **Ubuntu 20.04 and newer** and Debian 11+ (the package
+    requires glibc 2.30 or newer; the scrcpy client itself is built to run
+    with glibc as old as 2.17).
+  - Under a **Wayland** session, embedding is not possible by design; the
+    phone keeps its own normal window and MirrorDesk says so instead of
+    waiting.
+- **More robust companion installation.** The install now runs in the
+  background, so the window never freezes for up to two minutes while the
+  companion APK is copied to the phone (previously the whole app could hang
+  and even ignore the close button until it finished).
+- **Windows portable refresh.** The zip now bundles the Qt platform plugins
+  and the ICU runtime explicitly, so it runs without relying on copies of
+  those libraries being installed on the machine.
+
+### Downloads
+
+| Asset | SHA-256 |
+| --- | --- |
+| `mirrordesk_1.3.0_amd64.deb` | `014e07a9fa09cd50666dab8da4f6d054d9d4b21190422fd517f0e2e3cba6ebe3` |
+| `MirrorDesk-1.3.0.zip` (Windows portable) | `472dc569e4553190a6a82e3681d5f2d84b471a40f35c14680534d537fcb0cd64` |
+| `MirrorDesk-Setup-x64.exe` (Windows installer) | unchanged from 1.2.0 |
+
+### Requirements
+
+- **Linux:** Debian/Ubuntu 64-bit, glibc 2.30+ (Ubuntu 20.04, 22.04, 24.04,
+  Debian 11+), X11 session for the embedded view (Wayland shows a separate
+  phone window)
+- **Windows:** unchanged from 1.2.0 (Windows 10/11 64-bit)
+- Android 5.0+ with USB debugging (audio: Android 11+)
+- Xiaomi/HyperOS: enable "Install via USB" so the companion can install
+
+---
+
+# MirrorDesk 1.2.0 (previous release)
 
 Bilingual (English / Persian) Android screen mirroring and control for Windows,
 built on scrcpy 5.0.1.
