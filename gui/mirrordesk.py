@@ -63,7 +63,7 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "MirrorDesk"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 SCRCPY_VERSION = "5.0.1"
 HELPER_PACKAGE = "com.scrcpy.bridge"
 HELPER_IME = "com.scrcpy.bridge/.ScrcpyImeService"
