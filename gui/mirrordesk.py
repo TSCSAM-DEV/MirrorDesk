@@ -707,74 +707,6 @@ def strip_native_caption(window: QWidget) -> None:
         pass
 
 
-class ResizeGripEdges(QObject):
-    """Resize a frameless window by dragging its edges (X11/Wayland).
-
-    On Windows the native resize frame survives the caption strip, so this
-    helper is not installed there.
-    """
-
-    MARGIN = 6
-
-    def __init__(self, window: QMainWindow) -> None:
-        super().__init__(window)
-        self.window = window
-        self._edge: tuple[bool, bool, bool, bool] | None = None  # l, r, t, b
-        self._start_geom: QRect | None = None
-        self._start_pos: QPoint | None = None
-        window.installEventFilter(self)
-
-    def _at_edge(self, pos: QPoint) -> tuple[bool, bool, bool, bool] | None:
-        w, h = self.window.width(), self.window.height()
-        m = self.MARGIN
-        left = pos.x() <= m
-        right = pos.x() >= w - m
-        top = pos.y() <= m
-        bottom = pos.y() >= h - m
-        if not (left or right or top or bottom):
-            return None
-        return left, right, top, bottom
-
-    def eventFilter(self, obj, event) -> bool:
-        if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
-            self._edge = self._at_edge(event.position().toPoint())
-            if self._edge:
-                self._start_geom = self.window.geometry()
-                self._start_pos = event.globalPosition().toPoint()
-                return True
-        elif event.type() == QEvent.Type.MouseMove and self._edge:
-            delta = event.globalPosition().toPoint() - self._start_pos
-            left, right, top, bottom = self._edge
-            geo = QRect(self._start_geom)
-            min_w = max(self.window.minimumWidth(), 200)
-            min_h = max(self.window.minimumHeight(), 150)
-            if left:
-                geo.setLeft(min(geo.left() + delta.x(), geo.right() - min_w))
-            if right:
-                geo.setRight(max(geo.right() + delta.x(), geo.left() + min_w))
-            if top:
-                geo.setTop(min(geo.top() + delta.y(), geo.bottom() - min_h))
-            if bottom:
-                geo.setBottom(max(geo.bottom() + delta.y(), geo.top() + min_h))
-            self.window.setGeometry(geo)
-            return True
-        elif event.type() == QEvent.Type.MouseButtonRelease:
-            self._edge = None
-        elif event.type() == QEvent.Type.CursorChange or event.type() == QEvent.Type.HoverMove:
-            edge = self._at_edge(event.position().toPoint()) if hasattr(event, "position") else None
-            if not edge:
-                self.window.unsetCursor()
-            elif edge[0] and edge[3]:
-                self.window.setCursor(Qt.CursorShape.SizeFDiagCursor)
-            elif edge[1] and edge[2]:
-                self.window.setCursor(Qt.CursorShape.SizeBDiagCursor)
-            elif edge[0] or edge[1]:
-                self.window.setCursor(Qt.CursorShape.SizeHorCursor)
-            else:
-                self.window.setCursor(Qt.CursorShape.SizeVerCursor)
-        return False
-
-
 class TitleBar(QFrame):
     def __init__(self, window: "ManagerWindow") -> None:
         super().__init__()
@@ -1677,11 +1609,6 @@ class ManagerWindow(QMainWindow):
         app_instance = QApplication.instance()
         if app_instance is not None:
             app_instance.installEventFilter(self)
-        if not IS_WINDOWS:
-            # Frameless windows lose the WM resize frame; restore edge
-            # resizing with this helper.
-            self._resize_edges = ResizeGripEdges(self)
-
         self.setWindowTitle(APP_NAME)
         icon = asset_path("mirrordesk.png")
         if icon:
