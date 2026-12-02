@@ -73,6 +73,17 @@ def _load() -> bool:
                              POINTER(POINTER(c_ulong)), POINTER(c_uint)]
     x.XInternAtom.restype = c_ulong
     x.XInternAtom.argtypes = [P, c_char_p, c_int]
+    x.XMoveWindow.restype = c_int
+    x.XMoveWindow.argtypes = [P, c_ulong, c_int, c_int]
+    x.XUngrabPointer.restype = c_int
+    x.XUngrabPointer.argtypes = [P, c_ulong]
+    x.XSendEvent.restype = c_int
+    x.XSendEvent.argtypes = [P, c_ulong, c_int, c_long, ctypes.c_void_p]
+    x.XChangeProperty.restype = c_int
+    x.XChangeProperty.argtypes = [P, c_ulong, c_ulong, c_ulong, c_int, c_int,
+                                  POINTER(c_ubyte), c_int]
+    x.XDeleteProperty.restype = c_int
+    x.XDeleteProperty.argtypes = [P, c_ulong, c_ulong]
     x.XGetWindowProperty.restype = c_int
     x.XGetWindowAttributes.restype = c_int
     x.XGetWindowAttributes.argtypes = [P, c_ulong, c_void_p]
@@ -122,6 +133,9 @@ class Connection:
 
     def __exit__(self, *_exc) -> None:
         _X11.XCloseDisplay(self.d)
+
+    def flush(self) -> None:
+        _X11.XFlush(self.d)
 
     def top_level_windows(self) -> list[int]:
         root = _X11.XDefaultRootWindow(self.d)
@@ -187,6 +201,145 @@ class Connection:
 
     def map(self, window: int) -> bool:
         return bool(_X11.XMapWindow(self.d, window))
+
+
+# _MOTIF_WM_HINTS: flags + 4 longs. Flag bit 2 = decorations.
+MWM_HINTS_DECORATIONS = 1 << 1
+TITLEBAR_HEIGHT = 40
+XA_CARDINAL = 6                 # atom id of CARDINAL, fixed by the X protocol
+XPROP_MODE_REPLACE = 0
+
+
+def undecorate(window: int) -> bool:
+    """Hide the WM title bar/buttons but keep the WM-managed frame.
+
+    This is the X11-native way to get a "frameless" window that still moves
+    and resizes correctly under GNOME/mutter: the window stays a normal
+    managed top-level (so WM move/resize and invisible resize borders keep
+    working), only its decorations are turned off via _MOTIF_WM_HINTS.
+
+    Qt's FramelessWindowHint instead makes the window override-redirect-like
+    for the WM: startSystemMove then anchors the window at the wrong offset
+    (the window "jumps away" from the cursor) and edge resizing is gone.
+    """
+    def action(c):
+        atom = _X11.XInternAtom(c.d, b"_MOTIF_WM_HINTS", False)
+        if not atom:
+            return False
+        # decorations: border + resize handles, but NO title bar.
+        MWM_DECOR_ALL, MWM_DECOR_BORDER, MWM_DECOR_RESIZEH, MWM_DECOR_TITLE = 1, 2, 4, 8
+        hints = (c_ulong * 5)(MWM_HINTS_DECORATIONS,
+                              MWM_DECOR_BORDER | MWM_DECOR_RESIZEH, 0, 0, 0)
+        _X11.XChangeProperty(c.d, window, atom, XA_CARDINAL, 32, XPROP_MODE_REPLACE,
+                             ctypes.cast(hints, POINTER(c_ubyte)), 20)
+        # _GTK_FRAME_EXTENTS tells mutter that the client draws its own
+        # title bar in the top 40px: mutter keeps that area as a draggable
+        # caption (so the WM does the move, with a correct anchor) while
+        # showing no decorations. Same mechanism GTK client-side decorations
+        # use.
+        ext_atom = _X11.XInternAtom(c.d, b"_GTK_FRAME_EXTENTS", False)
+        if ext_atom:
+            ext = (c_ulong * 4)(0, 0, TITLEBAR_HEIGHT, 0)  # left, right, top, bottom
+            _X11.XChangeProperty(c.d, window, ext_atom, XA_CARDINAL, 32, XPROP_MODE_REPLACE,
+                                 ctypes.cast(ext, POINTER(c_ubyte)), 16)
+        c.flush()
+        return True
+
+    try:
+        with Connection() as c:
+            return bool(action(c))
+    except RuntimeError:
+        return False
+
+
+# _NET_WM_MOVERESIZE (EDWM spec): ClientMessage to the root window with
+#   window = client window, data.l[0..1] = xroot, yroot of the press,
+#   data.l[2] = direction (8 = move, 4..7 = edges/corners), data.l[3] = button
+_NET_WM_MOVERESIZE_DIR_LEFT, _DIR_RIGHT, _DIR_TOP, _DIR_BOTTOM = 0, 1, 2, 3
+DIR_TOPLEFT, DIR_TOPRIGHT, DIR_BOTTOMLEFT, DIR_BOTTOMRIGHT = 4, 5, 6, 7
+DIR_MOVE = 8
+SIZE_TOPLEFT = 10            # toolbar-style resizing (keyboard), unused
+
+
+class _XClientMessageEvent(ctypes.Structure):
+    # XEvent is a union: every member starts at offset 0, so the
+    # XClientMessageEvent struct itself is a valid XEvent buffer.
+    _fields_ = [("type", c_int), ("serial", c_ulong), ("send_event", c_int),
+                ("display", ctypes.POINTER(_XDisplay)), ("window", c_ulong),
+                ("message_type", c_ulong), ("format", c_int), ("data", c_long * 5)]
+
+
+def wm_move_resize(window: int, x_root: int, y_root: int, direction: int, button: int = 1) -> bool:
+    """Ask the WM to start moving/resizing `window` from (x_root, y_root).
+
+    Same protocol Qt's startSystemMove() uses, but with the press position
+    passed explicitly. Under mutter, Qt's own call anchors the window at
+    the wrong offset when the window has no WM decorations, which makes the
+    window jump (it moves by press_offset more than the cursor).
+    """
+    def action(c):
+        atom = _X11.XInternAtom(c.d, b"_NET_WM_MOVERESIZE", False)
+        if not atom:
+            return False
+        ev = _XClientMessageEvent()
+        ev.type = 33  # ClientMessage
+        ev.send_event = 1
+        ev.display = c.d
+        ev.window = window
+        ev.message_type = atom
+        ev.format = 32
+        ev.data[0] = x_root
+        ev.data[1] = y_root
+        ev.data[2] = direction
+        ev.data[3] = button
+        # The press that led here left an implicit server grab on our
+        # window. The WM cannot start its own move grab while it is held, so
+        # release it first; the WM grabs the pointer itself from here on.
+        _X11.XUngrabPointer(c.d, 0)
+        root = _X11.XDefaultRootWindow(c.d)
+        _X11.XSendEvent(c.d, root, False, SubstructureNotifyMask | SubstructureRedirectMask,
+                        ctypes.byref(ev))
+        c.flush()
+        return True
+
+    try:
+        with Connection() as c:
+            return bool(action(c))
+    except RuntimeError:
+        return False
+
+
+SubstructureNotifyMask = 1 << 19
+SubstructureRedirectMask = 1 << 20
+
+
+def ungrab_pointer() -> None:
+    """Release any active pointer grab on this client's connection.
+
+    Qt grabs the pointer implicitly on a press; mutter then refuses
+    ConfigureRequests for the window until the button is released, so a
+    manual move() would be ignored. Qt re-grabs nothing until the next
+    press, and the drag is driven by a timer reading QCursor.pos().
+    """
+    try:
+        with Connection() as c:
+            _X11.XUngrabPointer(c.d, 0)
+            c.flush()
+    except RuntimeError:
+        pass
+
+
+def move_window(window: int, x: int, y: int) -> bool:
+    """Move a top-level window to screen coordinates (x, y) via XMoveWindow."""
+    def action(c):
+        _X11.XMoveWindow(c.d, window, x, y)
+        c.flush()
+        return True
+    try:
+        with Connection() as c:
+            return bool(action(c))
+    except RuntimeError:
+        return False
 
 
 def find_window_by_pid(pid: int, attempts: int = 30,

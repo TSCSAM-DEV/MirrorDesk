@@ -30,6 +30,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
+    QGuiApplication,
     QCursor,
     QDesktopServices,
     QIcon,
@@ -290,6 +291,40 @@ def svg_pixmap(svg: str, size: int, color: str) -> QPixmap:
     renderer.render(painter)
     painter.end()
     return pixmap
+
+
+_LOG_PATH: Path | None = None
+
+
+def _log_file() -> Path | None:
+    """~/.cache/MirrorDesk/mirrordesk.log (or $MD_LOG_FILE when set)."""
+    global _LOG_PATH
+    if _LOG_PATH is not None:
+        return _LOG_PATH
+    override = os.environ.get("MD_LOG_FILE")
+    if override:
+        _LOG_PATH = Path(override)
+    else:
+        _LOG_PATH = Path.home() / ".cache" / "MirrorDesk" / "mirrordesk.log"
+    try:
+        _LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        # keep the file bounded: start fresh once it passes 1 MB
+        if _LOG_PATH.exists() and _LOG_PATH.stat().st_size > 1_000_000:
+            _LOG_PATH.unlink()
+    except OSError:
+        _LOG_PATH = None
+    return _LOG_PATH
+
+
+def _log_to_file(line: str) -> None:
+    path = _log_file()
+    if path is None:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%H:%M:%S ") + line + "\n")
+    except OSError:
+        pass
 
 
 def hidden_run(args: list[str], timeout: float = 15) -> subprocess.CompletedProcess:
@@ -686,13 +721,14 @@ def hide_window(hwnd: int) -> None:
 def strip_native_caption(window: QWidget) -> None:
     """Remove the native caption while keeping the resize frame and shadow."""
     if not IS_WINDOWS:
-        # Qt's own frameless hint is the portable way; the custom TitleBar
-        # then acts as the caption (startSystemMove) and the resize edges
-        # are handled by ResizeGripEdges on the window.
-        window.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
-        if window.isVisible():
-            # Toggling the flag on a visible window hides it; re-show it.
-            window.show()
+        # X11: keep the window WM-managed and only switch its decorations
+        # off (_MOTIF_WM_HINTS). Qt's FramelessWindowHint breaks
+        # startSystemMove (wrong anchor offset, the window jumps away from
+        # the cursor) and removes edge resizing on GNOME/mutter.
+        # Wayland: no cross-client property access; the compositor's own
+        # frame stays, which is the only reliable option there.
+        if IS_X11:
+            x11embed.undecorate(int(window.winId()))
         return
     try:
         hwnd = int(window.winId())
@@ -715,22 +751,12 @@ class TitleBar(QFrame):
         self.setFixedHeight(40)
         self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
 
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            handle = self.window_ref.windowHandle()
-            if handle is not None:
-                handle.startSystemMove()
-                event.accept()
-                return
-        super().mousePressEvent(event)
-
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self.window_ref.toggle_maximize()
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
-
 
 class DialogTitleBar(QWidget):
     def __init__(self, title: str, dialog: QDialog) -> None:
@@ -739,6 +765,8 @@ class DialogTitleBar(QWidget):
         self.setObjectName("DialogTitleBar")
         self.setFixedHeight(40)
         self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self._drag_origin: QPoint | None = None
+        self._dialog_origin = QPoint()
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(14, 0, 0, 0)
@@ -760,12 +788,28 @@ class DialogTitleBar(QWidget):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            handle = self.dialog_ref.windowHandle()
-            if handle is not None:
-                handle.startSystemMove()
-                event.accept()
-                return
+            self._drag_origin = event.globalPosition().toPoint()
+            self._dialog_origin = self.dialog_ref.pos()
+            self.grabMouse()
+            event.accept()
+            return
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag_origin is not None:
+            delta = event.globalPosition().toPoint() - self._drag_origin
+            self.dialog_ref.move(self._dialog_origin + delta)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._drag_origin is not None:
+            self._drag_origin = None
+            self.releaseMouse()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class DarkDialog(QDialog):
@@ -3025,6 +3069,7 @@ class ManagerWindow(QMainWindow):
     def append_output(self, line: str) -> None:
         if not line:
             return
+        _log_to_file(line)
         self.log_dialog.append(line)
         if not self._connected_once and (
             "Renderer:" in line or "Device connected" in line
