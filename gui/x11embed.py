@@ -237,11 +237,11 @@ def undecorate(window: int) -> bool:
         # caption (so the WM does the move, with a correct anchor) while
         # showing no decorations. Same mechanism GTK client-side decorations
         # use.
-        ext_atom = _X11.XInternAtom(c.d, b"_GTK_FRAME_EXTENTS", False)
-        if ext_atom:
-            ext = (c_ulong * 4)(0, 0, TITLEBAR_HEIGHT, 0)  # left, right, top, bottom
-            _X11.XChangeProperty(c.d, window, ext_atom, XA_CARDINAL, 32, XPROP_MODE_REPLACE,
-                                 ctypes.cast(ext, POINTER(c_ubyte)), 16)
+        # NOTE: deliberately NOT publishing _GTK_FRAME_EXTENTS here. When it
+        # is present, mutter classifies the window as client-side-decorated
+        # and silently ignores every move/resize ConfigureRequest the client
+        # makes (a manual drag then never moves). Without it, mutter honours
+        # XMoveWindow from the client while the button is held.
         c.flush()
         return True
 
@@ -330,9 +330,33 @@ def ungrab_pointer() -> None:
 
 
 def move_window(window: int, x: int, y: int) -> bool:
-    """Move a top-level window to screen coordinates (x, y) via XMoveWindow."""
+    """Move a top-level window to screen coordinates (x, y).
+
+    Two mutter quirks make this roundabout (both measured on this system):
+    1. ConfigureRequests arriving on the pointer-grabbing connection (Qt's
+       own, during a press) are deferred until release — so the move goes
+       through an INDEPENDENT connection;
+    2. while the implicit pointer grab (from the press) is held, even the
+       independent connection's moves are undone — so the grab is released
+       here first. The drag itself no longer depends on motion events: a
+       timer polls QCursor.pos() and calls this for each step.
+    """
     def action(c):
+        _X11.XUngrabPointer(c.d, 0)
         _X11.XMoveWindow(c.d, window, x, y)
+        c.flush()
+        return True
+    try:
+        with Connection() as c:
+            return bool(action(c))
+    except RuntimeError:
+        return False
+
+
+def resize_window(window: int, x: int, y: int, width: int, height: int) -> bool:
+    """Move+resize a top-level window (XMoveResizeWindow), own connection."""
+    def action(c):
+        _X11.XMoveResizeWindow(c.d, window, x, y, width, height)
         c.flush()
         return True
     try:

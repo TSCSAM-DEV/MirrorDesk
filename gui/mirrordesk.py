@@ -751,6 +751,16 @@ class TitleBar(QFrame):
         self.setFixedHeight(40)
         self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
 
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            # _GTK_FRAME_EXTENTS (see strip_native_caption) tells mutter this
+            # bar is the caption, so the WM starts the move with a correct
+            # anchor. Double-click maximize stays with the bar itself.
+            self.window_ref.windowHandle().startSystemMove()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self.window_ref.toggle_maximize()
@@ -765,8 +775,6 @@ class DialogTitleBar(QWidget):
         self.setObjectName("DialogTitleBar")
         self.setFixedHeight(40)
         self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-        self._drag_origin: QPoint | None = None
-        self._dialog_origin = QPoint()
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(14, 0, 0, 0)
@@ -788,29 +796,12 @@ class DialogTitleBar(QWidget):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_origin = event.globalPosition().toPoint()
-            self._dialog_origin = self.dialog_ref.pos()
-            self.grabMouse()
+            # _GTK_FRAME_EXTENTS marks this bar as the caption; the WM moves
+            # the dialog with a correct anchor (see strip_native_caption).
+            self.dialog_ref.windowHandle().startSystemMove()
             event.accept()
             return
         super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event) -> None:
-        if self._drag_origin is not None:
-            delta = event.globalPosition().toPoint() - self._drag_origin
-            self.dialog_ref.move(self._dialog_origin + delta)
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event) -> None:
-        if self._drag_origin is not None:
-            self._drag_origin = None
-            self.releaseMouse()
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
-
 
 class DarkDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -2850,6 +2841,40 @@ class ManagerWindow(QMainWindow):
         # SDL derives text input from the key messages itself (including the
         # keyboard layout), so posting WM_CHAR here would type twice.
         return True
+
+    RESIZE_MARGIN = 6
+
+    def _resize_direction(self, pos: QPoint) -> int | None:
+        """_NET_WM_MOVERESIZE direction for the border strip under `pos`."""
+        if pos.y() < 40:
+            return None  # the caption strip is the move zone
+        w, h = self.width(), self.height()
+        m = self.RESIZE_MARGIN
+        left, right = pos.x() <= m, pos.x() >= w - m
+        bottom = pos.y() >= h - m
+        if left and bottom:
+            return 6   # bottom-left
+        if right and bottom:
+            return 7   # bottom-right
+        if right:
+            return 1   # right
+        if bottom:
+            return 3   # bottom
+        if left:
+            return 0   # left
+        return None
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and IS_X11 and not self._maximized:
+            pos = self.mapFromGlobal(event.globalPosition().toPoint())
+            direction = self._resize_direction(pos)
+            if direction is not None:
+                cursor = event.globalPosition().toPoint()
+                x11embed.wm_move_resize(int(self.winId()), cursor.x(), cursor.y(),
+                                        direction, 1)
+                event.accept()
+                return
+        super().mousePressEvent(event)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         container = getattr(self, "phone_container", None)
