@@ -65,7 +65,7 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "MirrorDesk"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 SCRCPY_VERSION = "5.0.1"
 HELPER_PACKAGE = "com.scrcpy.bridge"
 HELPER_IME = "com.scrcpy.bridge/.ScrcpyImeService"
@@ -743,6 +743,87 @@ def strip_native_caption(window: QWidget) -> None:
         pass
 
 
+class WindowDrag:
+    """Move or resize a top-level window on X11 with the mouse.
+
+    Qt/WM delegation is not usable for this window: on an undecorated
+    (MWM-hints) window under GNOME/mutter, startSystemMove() anchors the
+    window's top-left corner at the pointer, so the window jumps as soon as
+    the caption is pressed (measured: a press without any motion moved the
+    window by the press offset); startSystemResize() never fires because
+    edge presses land on child widgets or on the embedded native phone
+    window, not on the QMainWindow. Instead the app grabs the pointer and
+    issues XMoveWindow/XMoveResizeWindow through an independent X
+    connection while the window's mouseMoveEvent tracks the pointer
+    (measured: exact 1:1 movement, no jump, resize follows the pointer).
+    """
+
+    LEFT, RIGHT, BOTTOM = 1, 2, 4
+    MOVE, RESIZE = "move", "resize"
+
+    def __init__(self, window: QWidget, mode: str, edges: int, global_pos: QPoint) -> None:
+        self.window = window
+        self.win_id = int(window.winId())
+        self.mode = mode
+        self.edges = edges
+        self.press = QPoint(global_pos)
+        self.geo = QRect(window.geometry())
+
+    def begin(self) -> None:
+        self.window._window_drag = self
+        # Pointer grab: from here every mouse event goes to the window
+        # itself, so its mouseMoveEvent drives the drag until release.
+        self.window.grabMouse()
+
+    def update(self, global_pos: QPoint) -> None:
+        d = global_pos - self.press
+        g = self.geo
+        if self.mode == self.MOVE:
+            x11embed.move_window(self.win_id, g.x() + d.x(), g.y() + d.y())
+            return
+        min_w, min_h = self.window.minimumWidth(), self.window.minimumHeight()
+        x, y, w, h = g.x(), g.y(), g.width(), g.height()
+        if self.edges & self.LEFT:
+            new_x = min(x + d.x(), x + w - min_w)
+            w += x - new_x
+            x = new_x
+        elif self.edges & self.RIGHT:
+            w = max(min_w, w + d.x())
+        if self.edges & self.BOTTOM:
+            h = max(min_h, h + d.y())
+        if (x, y, w, h) != (g.x(), g.y(), g.width(), g.height()):
+            x11embed.resize_window(self.win_id, x, y, w, h)
+
+    def finish(self, global_pos: QPoint) -> None:
+        # QCursor.pos() is read from the X server, so the last position is
+        # exact even if the final motion event was still in flight.
+        self.update(global_pos)
+        self.window._window_drag = None
+        self.window.releaseMouse()
+
+
+def start_window_drag(window: QWidget, mode: str, edges: int, global_pos: QPoint) -> bool:
+    if not IS_X11 or window.isMaximized() or getattr(window, "_maximized", False):
+        return False
+    WindowDrag(window, mode, edges, global_pos).begin()
+    return True
+
+
+def drag_event(window: QWidget, event) -> bool:
+    """Feed a move/release event to the window's active drag, if any."""
+    drag = getattr(window, "_window_drag", None)
+    if drag is None:
+        return False
+    kind = event.type()
+    if kind == QEvent.Type.MouseMove:
+        drag.update(event.globalPosition().toPoint())
+        return True
+    if kind == QEvent.Type.MouseButtonRelease:
+        drag.finish(QCursor.pos())
+        return True
+    return False
+
+
 class TitleBar(QFrame):
     def __init__(self, window: "ManagerWindow") -> None:
         super().__init__()
@@ -753,12 +834,20 @@ class TitleBar(QFrame):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            # _GTK_FRAME_EXTENTS (see strip_native_caption) tells mutter this
-            # bar is the caption, so the WM starts the move with a correct
-            # anchor. Double-click maximize stays with the bar itself.
-            self.window_ref.windowHandle().startSystemMove()
-            event.accept()
-            return
+            if start_window_drag(
+                self.window(), WindowDrag.MOVE, 0, event.globalPosition().toPoint()
+            ):
+                event.accept()
+                return
+            # Windows and Wayland keep the compositor/WM in charge of moving
+            # the window (their startSystemMove anchors correctly); only X11
+            # under mutter needs the manual drag above.
+            if not IS_X11:
+                handle = self.window_ref.windowHandle()
+                if handle is not None:
+                    handle.startSystemMove()
+                    event.accept()
+                    return
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:
@@ -796,23 +885,42 @@ class DialogTitleBar(QWidget):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            # _GTK_FRAME_EXTENTS marks this bar as the caption; the WM moves
-            # the dialog with a correct anchor (see strip_native_caption).
-            self.dialog_ref.windowHandle().startSystemMove()
-            event.accept()
-            return
+            if start_window_drag(
+                self.dialog_ref, WindowDrag.MOVE, 0, event.globalPosition().toPoint()
+            ):
+                event.accept()
+                return
+            if not IS_X11:
+                handle = self.dialog_ref.windowHandle()
+                if handle is not None:
+                    handle.startSystemMove()
+                    event.accept()
+                    return
         super().mousePressEvent(event)
 
 class DarkDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._frame_stripped = False
+        self._window_drag: WindowDrag | None = None
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
         if not self._frame_stripped:
             self._frame_stripped = True
             strip_native_caption(self)
+
+    def mouseMoveEvent(self, event) -> None:
+        if drag_event(self, event):
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if drag_event(self, event):
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class ScrcpyProcess(QObject):
@@ -1634,6 +1742,8 @@ class ManagerWindow(QMainWindow):
         self._maximized = False
         self._normal_geometry = None
         self._frame_stripped = False
+        self._window_drag: WindowDrag | None = None
+        self._edge_cursor = Qt.CursorShape.ArrowCursor
         self._force_connect = "--connect" in sys.argv[1:]
         self._orientation_busy = False
         self._device_landscape = False
@@ -1887,7 +1997,11 @@ class ManagerWindow(QMainWindow):
         card = QFrame()
         card.setObjectName("PhoneCard")
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(0, 0, 0, 0)
+        # The outer RESIZE_MARGIN ring must stay Qt-owned: the embedded
+        # scrcpy window is a separate X client and swallows every event, so
+        # a border strip drawn *over* it could never start a resize.
+        margin = self.RESIZE_MARGIN
+        layout.setContentsMargins(margin, 0, margin, margin)
         layout.setSpacing(0)
 
         self.phone_stack = QStackedWidget()
@@ -2842,54 +2956,111 @@ class ManagerWindow(QMainWindow):
         # keyboard layout), so posting WM_CHAR here would type twice.
         return True
 
-    RESIZE_MARGIN = 6
+    # ------------------------------------------------- window move and resize
+    #
+    # The window is MWM-undecorated (see strip_native_caption), so the WM
+    # gives it no caption and no edge handles. Qt's startSystemMove() puts
+    # the top-left corner under the pointer on such a window under mutter
+    # (a jump on every press), and startSystemResize() never sees the edge
+    # presses because they land on child widgets. The app therefore moves
+    # and resizes the window itself: a press on the caption bar or on a
+    # border strip grabs the pointer, mouseMoveEvent feeds WindowDrag, and
+    # WindowDrag issues the X requests directly.
 
-    def _resize_direction(self, pos: QPoint) -> int | None:
-        """_NET_WM_MOVERESIZE direction for the border strip under `pos`."""
+    RESIZE_MARGIN = 5
+
+    def _window_edges(self, pos: QPoint) -> int:
+        """Which border strip of the window `pos` (window coords) is on."""
+        if self._maximized or self.isFullScreen():
+            return 0
         if pos.y() < 40:
-            return None  # the caption strip is the move zone
+            # The caption band belongs to TitleBar (move + its buttons); a
+            # resize strip here would steal the close/maximize hit area.
+            return 0
         w, h = self.width(), self.height()
         m = self.RESIZE_MARGIN
-        left, right = pos.x() <= m, pos.x() >= w - m
-        bottom = pos.y() >= h - m
-        if left and bottom:
-            return 6   # bottom-left
-        if right and bottom:
-            return 7   # bottom-right
-        if right:
-            return 1   # right
-        if bottom:
-            return 3   # bottom
-        if left:
-            return 0   # left
-        return None
+        edges = 0
+        if pos.x() <= m:
+            edges |= WindowDrag.LEFT
+        elif pos.x() >= w - 1 - m:
+            edges |= WindowDrag.RIGHT
+        if pos.y() >= h - 1 - m:
+            edges |= WindowDrag.BOTTOM
+        # Do not steal presses from the sidebar buttons or caption buttons:
+        # they are flush against the edges, and a 5px resize strip there is
+        # more accurate than no resize at all (the strip is thin enough).
+        return edges
 
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and IS_X11 and not self._maximized:
-            pos = self.mapFromGlobal(event.globalPosition().toPoint())
-            direction = self._resize_direction(pos)
-            if direction is not None:
-                cursor = event.globalPosition().toPoint()
-                x11embed.wm_move_resize(int(self.winId()), cursor.x(), cursor.y(),
-                                        direction, 1)
-                event.accept()
-                return
-        super().mousePressEvent(event)
+    def _update_edge_cursor(self, pos: QPoint) -> None:
+        if self._window_drag is not None:
+            return
+        edges = self._window_edges(pos) if self.rect().contains(pos) else 0
+        if edges == (WindowDrag.LEFT | WindowDrag.BOTTOM):
+            shape = Qt.CursorShape.SizeBDiagCursor
+        elif edges == (WindowDrag.RIGHT | WindowDrag.BOTTOM):
+            shape = Qt.CursorShape.SizeFDiagCursor
+        elif edges in (WindowDrag.LEFT, WindowDrag.RIGHT):
+            shape = Qt.CursorShape.SizeHorCursor
+        elif edges == WindowDrag.BOTTOM:
+            shape = Qt.CursorShape.SizeVerCursor
+        else:
+            shape = Qt.CursorShape.ArrowCursor
+        if shape != self._edge_cursor:
+            self._edge_cursor = shape
+            self.setCursor(shape)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        kind = event.type()
+        if (
+            IS_X11
+            and kind in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress,
+                         QEvent.Type.MouseButtonRelease)
+            and isinstance(obj, QWidget)
+            and obj.window() is self
+        ):
+            if self._window_drag is not None:
+                if drag_event(self, event):
+                    return True
+            elif kind == QEvent.Type.MouseButtonPress:
+                if event.button() == Qt.MouseButton.LeftButton:
+                    gp = event.globalPosition().toPoint()
+                    edges = self._window_edges(self.mapFromGlobal(gp))
+                    # A press on the outer 5px ring starts a resize; the
+                    # caption bar handles its own press (TitleBar).
+                    if edges and start_window_drag(self, WindowDrag.RESIZE, edges, gp):
+                        return True
+            else:
+                self._update_edge_cursor(
+                    self.mapFromGlobal(event.globalPosition().toPoint())
+                )
         container = getattr(self, "phone_container", None)
-        if container is not None and obj is container and event.type() == QEvent.Type.Resize:
+        if container is not None and obj is container and kind == QEvent.Type.Resize:
             self.resize_embedded_window()
         elif (
             IS_WINDOWS
             and getattr(self, "embedded_hwnd", None)
-            and event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease)
+            and kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease)
             and QApplication.activeModalWidget() is None
             and self._phone_under_cursor()
             and self._forward_key_event(event)
         ):
             return True
         return super().eventFilter(obj, event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if drag_event(self, event):
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if drag_event(self, event):
+            self._update_edge_cursor(
+                self.mapFromGlobal(QCursor.pos())
+            )
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
     def detach_phone(self) -> None:
         self.size_timer.stop()

@@ -4,7 +4,7 @@
 
 **Bilingual (English / Persian) Android screen mirroring and control for Windows and Linux**
 
-Built on [scrcpy](https://github.com/Genymobile/scrcpy) 5.0.1 · Version 1.3.0 · Apache-2.0
+Built on [scrcpy](https://github.com/Genymobile/scrcpy) 5.0.1 · Version 1.3.1 · Apache-2.0
 
 [English](README.md) · [فارسی](README.fa.md)
 
@@ -25,7 +25,7 @@ Get the latest build from the [Releases](../../releases/latest) page:
 | --- | --- |
 | `MirrorDesk-Setup-x64.exe` | Windows installer (Start Menu + optional desktop shortcut) |
 | `MirrorDesk-1.3.0.zip` | Windows portable — extract and run `MirrorDesk.exe` |
-| `mirrordesk_1.3.0_amd64.deb` | Linux (Debian/Ubuntu, 64-bit x86) — `sudo apt install ./mirrordesk_1.3.0_amd64.deb` |
+| `mirrordesk_1.3.1_amd64.deb` | Linux (Debian/Ubuntu, 64-bit x86) — `sudo apt install ./mirrordesk_1.3.1_amd64.deb` |
 
 All packages are self-contained: adb, the scrcpy client, the Android server and
 the companion APK are bundled. The Windows portable build needs no installation;
@@ -69,7 +69,7 @@ keep the files together in one folder.
 
 1. **Windows:** install `MirrorDesk-Setup-x64.exe` or extract the portable zip
    and run `MirrorDesk.exe`. **Linux:** install the deb
-   (`sudo apt install ./mirrordesk_1.3.0_amd64.deb`) and start MirrorDesk from
+   (`sudo apt install ./mirrordesk_1.3.1_amd64.deb`) and start MirrorDesk from
    the applications menu, or run `mirrordesk`.
 2. On the phone, enable **Developer options** (tap *Settings → About phone →
    Build number* seven times) and turn on **USB debugging**.
@@ -185,7 +185,7 @@ bash scripts/build_gui_linux.sh
 
 # 4. Assemble the portable package and build the deb
 bash scripts/build_linux_package.sh
-VERSION=1.3.0 bash scripts/build_deb.sh
+VERSION=1.3.1 bash scripts/build_deb.sh
 ```
 
 The deb is written to `out/deb/mirrordesk_<version>_amd64.deb`.

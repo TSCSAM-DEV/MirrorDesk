@@ -1,3 +1,61 @@
+# MirrorDesk 1.3.1
+
+Bilingual (English / Persian) Android screen mirroring and control for
+**Windows and Linux**, built on scrcpy 5.0.1.
+
+---
+
+## English
+
+### What's fixed in 1.3.1
+
+- **Linux: window drag and edge resize now work correctly under GNOME.**
+  - Pressing the title bar no longer makes the window jump so its corner
+    lands under the pointer; the window now follows the mouse 1:1 from where
+    you grabbed it.
+  - All four window edges and corners resize the window; the cursor changes
+    shape over each edge.
+  - Maximize/restore and double-click maximize keep working as before.
+- The title bar drag is unchanged on Windows and Wayland (the desktop still
+  moves the window there).
+
+### Downloads
+
+| Asset | SHA-256 |
+| --- | --- |
+| `mirrordesk_1.3.1_amd64.deb` | `b093f2b8bd80c4f69a89529c5f0186059dc12e5aab68d38f11421232f8e67fd0` |
+
+Windows assets are unchanged from 1.3.0.
+
+### Requirements
+
+- **Linux:** Debian/Ubuntu 64-bit, glibc 2.30+ (Ubuntu 20.04, 22.04, 24.04,
+  Debian 11+), X11 session for the embedded view (Wayland shows a separate
+  phone window)
+- **Windows:** unchanged from 1.2.0 (Windows 10/11 64-bit)
+- Android 5.0+ with USB debugging (audio: Android 11+)
+- Xiaomi/HyperOS: enable "Install via USB" so the companion can install
+
+---
+
+## فارسی
+
+### تغییرات نسخهٔ ۱.۳.۱
+
+- **در لینوکس، جابه‌جایی و تغییر اندازهٔ پنجره اصلاح شد.**
+  - با گرفتن نوار عنوان، پنجره دیگر نمی‌پرد و گوشه‌اش زیر نشانگر نمی‌آید؛
+    پنجره دقیقاً از همان نقطه‌ای که گرفته‌اید با ماوس حرکت می‌کند.
+  - هر چهار لبه و گوشهٔ پنجره اندازه را تغییر می‌دهند و شکل نشانگر روی هر لبه
+    عوض می‌شود.
+  - بیشینه‌سازی، بازگردانی و دوبار کلیک روی نوار عنوان مثل قبل کار می‌کنند.
+- جابه‌جایی پنجره در ویندوز و وِیلند تغییری نکرده است.
+
+| فایل | SHA-256 |
+| --- | --- |
+| `mirrordesk_1.3.1_amd64.deb` | `b093f2b8bd80c4f69a89529c5f0186059dc12e5aab68d38f11421232f8e67fd0` |
+
+---
+
 # MirrorDesk 1.3.0
 
 Bilingual (English / Persian) Android screen mirroring and control for

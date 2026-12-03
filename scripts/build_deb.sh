@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 PKG="$ROOT/out/package/mirrordesk-linux"
 DEBROOT="$ROOT/out/deb/mirrordesk"
-VERSION="${VERSION:-1.3.0}"
+VERSION="${VERSION:-1.3.1}"
 
 if [[ ! -x "$PKG/mirrordesk" ]]; then
     echo "Package tree missing; run: bash scripts/build_linux_package.sh" >&2

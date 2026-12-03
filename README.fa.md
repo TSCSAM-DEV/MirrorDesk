@@ -4,7 +4,7 @@
 
 **نمایش و کنترل صفحهٔ گوشی اندروید در ویندوز و لینوکس — دو زبانه (فارسی / انگلیسی)**
 
-بر پایهٔ [scrcpy](https://github.com/Genymobile/scrcpy) 5.0.1 · نسخهٔ 1.3.0 · مجوز Apache-2.0
+بر پایهٔ [scrcpy](https://github.com/Genymobile/scrcpy) 5.0.1 · نسخهٔ 1.3.1 · مجوز Apache-2.0
 
 [English](README.md) · [فارسی](README.fa.md)
 
@@ -25,8 +25,8 @@ MirrorDesk یک برنامهٔ رومیزی برای ویندوز و لینوک�
   به‌صورت اختیاری Desktop).
 - **`MirrorDesk-1.3.0.zip`** — نسخهٔ پرتابل ویندوز؛ فایل را استخراج کنید و
   `MirrorDesk.exe` را اجرا کنید.
-- **`mirrordesk_1.3.0_amd64.deb`** — نسخهٔ لینوکس (دبیان/اوبونتو ۶۴ بیتی)؛ با
-  `sudo apt install ./mirrordesk_1.3.0_amd64.deb` نصب می‌شود.
+- **`mirrordesk_1.3.1_amd64.deb`** — نسخهٔ لینوکس (دبیان/اوبونتو ۶۴ بیتی)؛ با
+  `sudo apt install ./mirrordesk_1.3.1_amd64.deb` نصب می‌شود.
 
 همهٔ نسخه‌ها خودکفا هستند: adb، کلاینت scrcpy، سرور اندروید و فایل APK همراه
 داخل بسته قرار دارند. در نسخهٔ پرتابل ویندوز نیازی به نصب نیست؛ فقط همهٔ
@@ -70,7 +70,7 @@ MirrorDesk یک برنامهٔ رومیزی برای ویندوز و لینوک�
 
 ۱. در ویندوز، `MirrorDesk-Setup-x64.exe` را نصب کنید یا فایل ZIP پرتابل را
    استخراج کرده و `MirrorDesk.exe` را اجرا کنید. در لینوکس، بستهٔ deb را نصب
-   کنید (`sudo apt install ./mirrordesk_1.3.0_amd64.deb`) و MirrorDesk را از
+   کنید (`sudo apt install ./mirrordesk_1.3.1_amd64.deb`) و MirrorDesk را از
    منوی برنامه‌ها یا با دستور `mirrordesk` اجرا کنید.
 
 ۲. در گوشی، **گزینه‌های توسعه‌دهنده** را فعال کنید (هفت بار روی
@@ -186,7 +186,7 @@ bash scripts/build_gui_linux.sh
 
 # ۴. مونتاژ بستهٔ پرتابل و ساخت deb
 bash scripts/build_linux_package.sh
-VERSION=1.3.0 bash scripts/build_deb.sh
+VERSION=1.3.1 bash scripts/build_deb.sh
 ```
 
 فایل deb در مسیر `out/deb/mirrordesk_<نسخه>_amd64.deb` ساخته می‌شود.
