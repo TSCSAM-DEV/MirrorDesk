@@ -23,7 +23,7 @@ Bilingual (English / Persian) Android screen mirroring and control for
 
 | Asset | SHA-256 |
 | --- | --- |
-| `mirrordesk_1.3.1_amd64.deb` | `b093f2b8bd80c4f69a89529c5f0186059dc12e5aab68d38f11421232f8e67fd0` |
+| `mirrordesk_1.3.1_amd64.deb` | `797f117be2d7b2cf5d6425bc95125e7a07273f8737f5bcc892f9b8bc3edecb65` |
 
 Windows assets are unchanged from 1.3.0.
 
@@ -52,7 +52,7 @@ Windows assets are unchanged from 1.3.0.
 
 | فایل | SHA-256 |
 | --- | --- |
-| `mirrordesk_1.3.1_amd64.deb` | `b093f2b8bd80c4f69a89529c5f0186059dc12e5aab68d38f11421232f8e67fd0` |
+| `mirrordesk_1.3.1_amd64.deb` | `797f117be2d7b2cf5d6425bc95125e7a07273f8737f5bcc892f9b8bc3edecb65` |
 
 ---
 
