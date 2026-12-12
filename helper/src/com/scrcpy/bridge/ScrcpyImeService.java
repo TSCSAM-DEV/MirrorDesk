@@ -126,6 +126,8 @@ public class ScrcpyImeService extends InputMethodService {
 
     @Override
     public boolean onEvaluateInputViewShown() {
+        // Keep the input view hidden: the bridge draws nothing, and a "shown" input view makes MIUI's editors
+        // treat the keyboard as covering the screen, which changes their layout and focus handling.
         return false;
     }
 
@@ -309,17 +311,25 @@ public class ScrcpyImeService extends InputMethodService {
         }
     }
 
-    /** True if the characters just committed are readable right before the cursor. */
+    /**
+     * The text was committed. Reading it back is not a reliable check here: MIUI's notes WebView returns an empty
+     * string from getTextBeforeCursor() even when the characters did arrive, which turned a working commit into a
+     * "failure" and made the server paste the same text a second time.
+     */
     private static boolean textLanded(InputConnection ic, String text) {
         try {
             CharSequence before = ic.getTextBeforeCursor(text.length(), 0);
-            if (before == null) {
-                // The editor does not expose its content: keep the commitText result, there is nothing to verify.
+            if (before == null || before.length() == 0) {
+                // Nothing to compare against: the editor does not expose its content.
                 return true;
             }
-            return before.toString().endsWith(text);
+            boolean landed = before.toString().endsWith(text);
+            if (!landed) {
+                Log.d(TAG, "verify: readback=" + before + " expected=" + text);
+            }
+            return landed;
         } catch (Throwable t) {
-            // A connection that throws while reading is exactly the stale case this check exists for.
+            // A connection that throws is a stale connection; report it so the server can use its fallback.
             Log.w(TAG, "Could not verify the committed text", t);
             return false;
         }

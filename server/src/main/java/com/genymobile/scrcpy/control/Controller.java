@@ -103,6 +103,11 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
 
     private final AtomicBoolean isSettingClipboard = new AtomicBoolean();
 
+    /** Restores the previous clipboard text after a paste fallback, without blocking the control thread. */
+    private final ScheduledExecutorService clipboardRestoreExecutor =
+            Executors.newSingleThreadScheduledExecutor();
+    private static final long CLIPBOARD_RESTORE_DELAY_MS = 700;
+
     private final AtomicReference<DisplayData> displayData = new AtomicReference<>();
     private final Object displayDataAvailable = new Object(); // condition variable
 
@@ -512,6 +517,76 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
         return injectTextFallback(text);
     }
 
+    /**
+     * Non-ASCII text that the companion keyboard could not commit: paste it instead.
+     *
+     * Some editors (MIUI's notes WebView among them) keep the InputConnection of the keyboard that was selected
+     * before the companion, so commitText() reports success while nothing appears. Setting the clipboard and
+     * injecting PASTE goes through the editor's own paste handler and always works. The previous clipboard text is
+     * restored afterwards so the user's clipboard is not silently replaced.
+     */
+    private int pasteUnicodeText(String text) {
+        if (!supportsInputEvents) {
+            return 0;
+        }
+
+        String previousClipboard = Device.getClipboardText();
+
+        boolean previous = isSettingClipboard.getAndSet(true);
+        boolean ok;
+        try {
+            // setClipboardText() also returns false when the clipboard already holds this exact text, which is a
+            // success for this purpose; compare first so an already-matching clipboard is not treated as a failure.
+            ok = text.equals(previousClipboard) || Device.setClipboardText(text);
+        } finally {
+            isSettingClipboard.set(previous);
+        }
+
+        if (!ok) {
+            Ln.w("Could not set the device clipboard for Unicode text");
+            return 0;
+        }
+
+        pressReleaseCtrlV();
+        Ln.d("Unicode text pasted through the device clipboard");
+
+        if (previousClipboard != null && !previousClipboard.equals(text)) {
+            // The editor reads the clipboard asynchronously: restoring it immediately would hand back the old
+            // text before the paste handler has read the new one. Restore it a moment later instead.
+            restoreClipboardLater(previousClipboard);
+        }
+        return text.length();
+    }
+
+    private void restoreClipboardLater(String clipboard) {
+        clipboardRestoreExecutor.schedule(() -> {
+            boolean previous = isSettingClipboard.getAndSet(true);
+            try {
+                Device.setClipboardText(clipboard);
+            } catch (Throwable t) {
+                Ln.w("Could not restore the device clipboard", t);
+            } finally {
+                isSettingClipboard.set(previous);
+            }
+        }, CLIPBOARD_RESTORE_DELAY_MS, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * Send Ctrl+V to the device.
+     *
+     * KEYCODE_PASTE alone is ignored by some editors, while a real Ctrl+V reaches their paste handler. The CTRL
+     * modifier is held around the V press so the editor sees a genuine chord.
+     */
+    private void pressReleaseCtrlV() {
+        injectKeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT, 0,
+                       KeyEvent.META_CTRL_LEFT_ON | KeyEvent.META_CTRL_ON, Device.INJECT_MODE_ASYNC);
+        injectKeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_V, 0,
+                       KeyEvent.META_CTRL_LEFT_ON | KeyEvent.META_CTRL_ON, Device.INJECT_MODE_ASYNC);
+        injectKeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_V, 0,
+                       KeyEvent.META_CTRL_LEFT_ON | KeyEvent.META_CTRL_ON, Device.INJECT_MODE_ASYNC);
+        injectKeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT, 0, 0, Device.INJECT_MODE_ASYNC);
+    }
+
     private int injectTextFallback(String text) {
         if (isAscii(text)) {
             return injectTextLegacy(text);
@@ -532,29 +607,6 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
      * Fallback for non-ASCII text when the companion IME is not available: set the device clipboard and inject
      * PASTE. This works in most editable fields, but replaces the device clipboard content.
      */
-    private int pasteUnicodeText(String text) {
-        if (!supportsInputEvents) {
-            return 0;
-        }
-
-        String current = Device.getClipboardText();
-        boolean previous = isSettingClipboard.getAndSet(true);
-        boolean ok;
-        try {
-            ok = text.equals(current) || Device.setClipboardText(text);
-        } finally {
-            isSettingClipboard.set(previous);
-        }
-
-        if (!ok) {
-            Ln.w("Could not set the device clipboard for Unicode text");
-            return 0;
-        }
-
-        pressReleaseKeycode(KeyEvent.KEYCODE_PASTE, Device.INJECT_MODE_WAIT_FOR_FINISH);
-        return text.length();
-    }
-
     private int injectTextLegacy(String text) {
         int successCount = 0;
         for (char c : text.toCharArray()) {

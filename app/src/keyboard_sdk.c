@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <SDL3/SDL_keyboard.h>
 
 #include "android/input.h"
 #include "android/keycodes.h"
@@ -79,8 +80,38 @@ sc_keyboard_is_latin_layout(void) {
 #else
 static bool
 sc_keyboard_is_latin_layout(void) {
-    // Only Windows layouts are inspected; keep the previous behavior elsewhere.
-    return true;
+    // Ask SDL what the current key positions really produce. On a Persian (or
+    // any non-Latin) layout the letter keys resolve to non-ASCII keysyms, so the
+    // physical key must not be forwarded as a Latin key event: the character is
+    // delivered separately as a text event and committed by the companion IME.
+    static const SDL_Scancode probes[] = {
+        SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D, SDL_SCANCODE_F,
+        SDL_SCANCODE_G, SDL_SCANCODE_H, SDL_SCANCODE_J, SDL_SCANCODE_K,
+        SDL_SCANCODE_L, SDL_SCANCODE_Q, SDL_SCANCODE_W, SDL_SCANCODE_E,
+        SDL_SCANCODE_R, SDL_SCANCODE_T, SDL_SCANCODE_Y, SDL_SCANCODE_U,
+        SDL_SCANCODE_I, SDL_SCANCODE_O, SDL_SCANCODE_P, SDL_SCANCODE_Z,
+        SDL_SCANCODE_X, SDL_SCANCODE_C, SDL_SCANCODE_V, SDL_SCANCODE_B,
+        SDL_SCANCODE_N, SDL_SCANCODE_M,
+    };
+
+    unsigned latin = 0;
+    unsigned mapped = 0;
+    for (size_t i = 0; i < ARRAY_LEN(probes); ++i) {
+        SDL_Keycode kc = SDL_GetKeyFromScancode(probes[i], SDL_KMOD_NONE, false);
+        if (kc == SDLK_UNKNOWN) {
+            continue;
+        }
+        ++mapped;
+        if ((kc >= SDLK_A && kc <= SDLK_Z) || (kc >= SDLK_0 && kc <= SDLK_9)) {
+            ++latin;
+        }
+    }
+
+    // No information (headless, unknown layout): keep the historical behavior.
+    if (mapped == 0) {
+        return true;
+    }
+    return latin * 2 > mapped;
 }
 #endif
 
@@ -369,6 +400,9 @@ sc_key_processor_process_key(struct sc_key_processor *kp,
         if (!sc_controller_push_msg(kb->controller, &msg)) {
             LOGW("Could not request 'inject keycode'");
         }
+    } else {
+        LOGD("key: not injected as a key event (keycode=0x%x mode=%d latin_layout=%d)",
+             event->keycode, (int) kb->key_inject_mode, sc_keyboard_is_latin_layout());
     }
 }
 

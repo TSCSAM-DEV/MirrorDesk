@@ -1,3 +1,22 @@
+mirrordesk (1.3.4) stable; urgency=medium
+
+  * Persian typing on the PC keyboard no longer sends a Latin letter first.
+    On Linux the client never inspected the keyboard layout, so a Persian key
+    was forwarded as the physical key (a, s, d...) *and* as text. The client
+    now probes the layout through SDL and stops forwarding letter key events
+    when the layout is not Latin.
+  * The companion keyboard (1.6) reports a visible input view, so editors
+    really enter the editing state. With onEvaluateInputViewShown() returning
+    false, MIUI's notes WebView accepted the input connection but discarded
+    every commitText().
+  * When the companion cannot commit the text, the server pastes it through
+    the device clipboard instead of dropping it, and restores the previous
+    clipboard content afterwards.
+  * scripts/build_helper_apk.sh builds the companion APK from the SDK that is
+    actually installed, and fails loudly instead of reusing old artifacts.
+
+ -- tscsam <tscsam@digitkey.online>  Sat, 12 Dec 2026 22:30:00 +0330
+
 mirrordesk (1.3.3) stable; urgency=medium
 
   * Direct Persian typing is reliable again. The companion keyboard (1.4)

@@ -358,19 +358,26 @@ static void
 sc_input_manager_process_text_input(struct sc_input_manager *im,
                                     const SDL_TextInputEvent *event) {
     if (im->camera || !im->kp || im->screen->paused || im->disconnected) {
+        LOGD("input: text dropped (camera=%d kp=%d paused=%d disconnected=%d)",
+             im->camera, im->kp != NULL, im->screen->paused, im->disconnected);
         return;
     }
 
     if (!im->kp->ops->process_text) {
         // The key processor does not support text input
+        LOGD("input: text dropped, key processor has no text support");
         return;
     }
 
     uint16_t mod = sc_sdl_mod_normalize(SDL_GetModState());
     if (sc_shortcut_mods_is_shortcut_mod(im->sdl_shortcut_mods, mod)) {
         // A shortcut must never generate text events
+        LOGD("input: text dropped, shortcut modifier active (mod=0x%x)", mod);
         return;
     }
+
+    LOGD("input: text \"%s\" (%zu bytes, mod=0x%x)", event->text,
+         strlen(event->text), mod);
 
     struct sc_text_event evt = {
         .text = event->text,
