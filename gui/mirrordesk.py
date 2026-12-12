@@ -65,7 +65,7 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "MirrorDesk"
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 SCRCPY_VERSION = "5.0.1"
 HELPER_PACKAGE = "com.scrcpy.bridge"
 HELPER_IME = "com.scrcpy.bridge/.ScrcpyImeService"
@@ -93,6 +93,52 @@ def T(en: str, fa: str) -> str:
 
 IS_WINDOWS = os.name == "nt"
 CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
+
+KEYBOARD_MODES = ("sdk", "uhid")
+KEYBOARD_MIGRATION_KEY = "keyboard_text_migrated_v2"
+
+# A desktop input method (IBus, Fcitx) claims non-Latin keys through XIM and
+# through D-Bus, and then no text event ever reaches SDL: Persian typed on the
+# PC keyboard stays on the PC. The client is started with the desktop input
+# method removed from its environment, so XKB alone translates the key and SDL
+# delivers the character, exactly like the Windows build does.
+SCRCPY_ENV_DROP = (
+    "XMODIFIERS",
+    "GTK_IM_MODULE",
+    "QT_IM_MODULE",
+    "SDL_IM_MODULE",
+    "DBUS_SESSION_BUS_ADDRESS",
+)
+
+
+def scrcpy_environment() -> dict[str, str] | None:
+    """Environment for the scrcpy client process.
+
+    Returns None on Windows, where no desktop input method is in the way and
+    inheriting the caller's environment is correct.
+    """
+    if IS_WINDOWS:
+        return None
+    env = dict(os.environ)
+    for name in SCRCPY_ENV_DROP:
+        env.pop(name, None)
+    env["XMODIFIERS"] = "@im=none"
+    env["SDL_IM_MODULE"] = "none"
+    return env
+
+
+def normalize_keyboard_mode(value: object) -> str:
+    mode = str(value or "").strip().lower()
+    return mode if mode in KEYBOARD_MODES else "sdk"
+
+
+def migrate_keyboard_setting(settings: QSettings) -> None:
+    """Force the Unicode keyboard mode once: UHID can never type Persian."""
+    if str(settings.value(KEYBOARD_MIGRATION_KEY, "0")).strip().lower() in ("1", "true", "yes"):
+        return
+    settings.setValue("keyboard", "sdk")
+    settings.setValue(KEYBOARD_MIGRATION_KEY, "1")
+    settings.sync()
 
 # Win32 window embedding constants.
 GWL_STYLE = -16
@@ -946,6 +992,7 @@ class ScrcpyProcess(QObject):
             self._proc = subprocess.Popen(
                 [str(program), *args],
                 cwd=str(cwd),
+                env=scrcpy_environment(),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -2532,10 +2579,48 @@ class ManagerWindow(QMainWindow):
             return
 
         args = self._build_args(device)
+        self._activate_helper_ime(device.serial)
         self.append_output("[manager] " + " ".join([str(exe), *args]))
         self._set_status(T("Connecting…", "اتصال…"), "busy")
         self._embed_started = time.time()
         self.proc.start(exe, args, self.base)
+
+    def _activate_helper_ime(self, serial: str) -> bool:
+        """Select the companion keyboard before anything on the phone has focus.
+
+        Switching the input method later — on the first Persian character —
+        leaves the freshly selected keyboard without a working connection to
+        the editor that already holds focus: the text is committed into
+        nothing and the note stays empty. Selecting it at connection time
+        means every editor opened afterwards binds to it from the start.
+        """
+        adb = self.adb()
+        if not adb:
+            return False
+        try:
+            hidden_run([adb, "-s", serial, "shell", "ime", "enable", HELPER_IME], timeout=10)
+            hidden_run([adb, "-s", serial, "shell", "ime", "set", HELPER_IME], timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            self.append_output(
+                T(
+                    f"[manager] Could not select the companion keyboard: {exc}",
+                    f"[manager] انتخاب صفحه‌کلید همراه ناموفق بود: {exc}",
+                )
+            )
+            return False
+        active = self._query_ime(serial) == HELPER_IME
+        self.append_output(
+            T(
+                "[manager] Companion keyboard selected.",
+                "[manager] صفحه‌کلید همراه انتخاب شد.",
+            )
+            if active
+            else T(
+                "[manager] The companion keyboard could not be selected.",
+                "[manager] صفحه‌کلید همراه انتخاب نشد.",
+            )
+        )
+        return active
 
     def _ensure_helper(self, serial: str, done: Callable[[], None] | None = None) -> None:
         """Install/update the companion app, then call `done` on the GUI thread.
@@ -2686,15 +2771,30 @@ class ManagerWindow(QMainWindow):
             args.append("--no-clipboard-autosync")
         if s.wheel_zoom():
             args.append("--wheel-zoom")
-        keyboard = s.keyboard()
-        if keyboard and keyboard != "sdk":
+        keyboard = normalize_keyboard_mode(s.keyboard())
+        if keyboard != "sdk":
             args.append(f"--keyboard={keyboard}")
         if s.stay_awake():
             args.append("--stay-awake")
         if s.turn_screen_off():
             args.append("--turn-screen-off")
         if "--" in sys.argv:
-            args.extend(sys.argv[sys.argv.index("--") + 1:])
+            extra = sys.argv[sys.argv.index("--") + 1:]
+            # The app decides the keyboard mode: a second --keyboard would
+            # override ours and silently disable Unicode typing.
+            cleaned: list[str] = []
+            skip_value = False
+            for item in extra:
+                if skip_value:
+                    skip_value = False
+                    continue
+                if item == "--keyboard":
+                    skip_value = True
+                    continue
+                if item.startswith("--keyboard="):
+                    continue
+                cleaned.append(item)
+            args.extend(cleaned)
         return args
 
     def stop_scrcpy(self) -> None:
@@ -3655,6 +3755,7 @@ def main() -> int:
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("MirrorDesk")
     settings = QSettings("MirrorDesk", "MirrorDesk")
+    migrate_keyboard_setting(settings)
     set_language(settings.value("language", LANGUAGE_EN, type=str))
     app.setLayoutDirection(
         Qt.LayoutDirection.RightToLeft if is_rtl() else Qt.LayoutDirection.LeftToRight

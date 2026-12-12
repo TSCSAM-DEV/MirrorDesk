@@ -1,3 +1,32 @@
+mirrordesk (1.3.2) stable; urgency=medium
+
+  * Persian (and every non-Latin) typing now works: the scrcpy client is
+    started without the desktop input method (XMODIFIERS, SDL/GTK/Qt IM
+    modules and DBUS_SESSION_BUS_ADDRESS are removed from its environment),
+    so XKB translates the key and the character reaches the phone instead of
+    being swallowed by IBus/Fcitx.
+  * The keyboard mode is normalised to SDK (Unicode) and a value injected
+    after "--" can no longer disable Unicode typing.
+  * Mirrored phone stays clickable at every window size: the content
+    rectangle is recomputed on resize and edge coordinates are clamped into
+    the frame.
+
+ -- tscsam <tscsam@digitkey.online>  Fri, 12 Dec 2026 12:00:00 +0330
+
+mirrordesk (1.3.1) stable; urgency=medium
+
+  * The app moves and resizes the frameless phone window itself
+    (XMoveWindow / XMoveResizeWindow), so dragging the caption and resizing
+    from the edges works on GNOME/mutter again.
+
+ -- tscsam <tscsam@digitkey.online>  Wed, 03 Dec 2026 00:00:00 +0330
+
+mirrordesk (1.3.0) stable; urgency=medium
+
+  * Linux release: embedded scrcpy client, companion APK and GUI.
+
+ -- tscsam <tscsam@digitkey.online>  Tue, 02 Dec 2026 00:00:00 +0330
+
 mirrordesk (1.2.0) stable; urgency=medium
 
   * Linux release: embedded scrcpy client, companion APK and GUI.

@@ -1,3 +1,85 @@
+# MirrorDesk 1.3.2
+
+Bilingual (English / Persian) Android screen mirroring and control for
+**Windows and Linux**, built on scrcpy 5.0.1.
+
+---
+
+## English
+
+### What's fixed in 1.3.2
+
+- **Typing Persian (and any non-Latin script) on Linux now reaches the phone.**
+  The desktop input method (IBus/Fcitx) used to claim those key presses before
+  the app saw them, so nothing was sent and the phone stayed empty. The client
+  is now started with the desktop input method removed from its environment
+  (`XMODIFIERS`, `SDL_IM_MODULE`, `GTK_IM_MODULE`, `QT_IM_MODULE` and
+  `DBUS_SESSION_BUS_ADDRESS`), which is exactly how the Windows build has
+  always worked.
+- **The app selects the bundled companion keyboard itself, as soon as it
+  connects to the phone** — before any editor on the phone has focus. When the
+  switch happened later (on the first Persian character), the new keyboard had
+  no working connection to the already-focused editor: the phone reported the
+  text as committed while the note stayed empty.
+- **The keyboard mode can no longer be switched away from Unicode typing.**
+  The stored value is normalised to SDK mode once, and a `--keyboard` argument
+  passed after `--` is ignored instead of silently disabling Persian.
+
+Verified on a Xiaomi Redmi Note 7 (Android 10): with the installed
+`mirrordesk_1.3.2_amd64.deb`, typing on the PC keyboard inserted «شسیبل» and
+then «سلام دنیا» into the phone's Notes app (13 characters in the note), and
+the phone's own keyboard was restored when the app closed.
+
+### Downloads
+
+| Asset | SHA-256 |
+| --- | --- |
+| `mirrordesk_1.3.2_amd64.deb` (56095464 bytes) | `50436310ae8f51d112f9dbc58aefc360921fff234bc6e2088a3d6ccafa141d61` |
+
+Windows assets are unchanged from 1.3.0: the fix is Linux-only
+(`scrcpy_environment()` returns `None` on Windows, so the Windows code path is
+identical).
+
+### Requirements
+
+- **Linux:** Debian/Ubuntu 64-bit, glibc 2.30+ (Ubuntu 20.04, 22.04, 24.04,
+  Debian 11+), X11 session for the embedded view (Wayland shows a separate
+  phone window)
+- **Windows:** unchanged from 1.2.0 (Windows 10/11 64-bit)
+- Android 5.0+ with USB debugging (audio: Android 11+)
+- Xiaomi/HyperOS: enable "Install via USB" so the companion can install
+
+---
+
+## فارسی
+
+### تغییرات نسخهٔ ۱.۳.۲
+
+- **تایپ فارسی در لینوکس حالا به گوشی می‌رسد.**
+  روش ورودی دسکتاپ، مانند IBus، کلیدهای فارسی را قبل از رسیدن به برنامه
+  می‌گرفت و چیزی به گوشی فرستاده نمی‌شد. حالا برنامهٔ کلاینت بدون روش ورودی
+  دسکتاپ اجرا می‌شود؛ همان کاری که نسخهٔ ویندوز همیشه می‌کرد.
+- **برنامه خودش صفحه‌کلید همراه را به‌محض اتصال به گوشی فعال می‌کند،**
+  پیش از آنکه ویرایشگری در گوشی تمرکز بگیرد. اگر این تغییر بعداً انجام می‌شد،
+  صفحه‌کلید تازه هیچ ارتباط کاری با ویرایشگرِ در حال تمرکز نداشت و متن در
+  جای خالی ثبت می‌شد.
+- **حالت صفحه‌کلید دیگر از تایپ یونیکد خارج نمی‌شود.** مقدار ذخیره‌شده یک بار
+  به حالت SDK برگردانده می‌شود و آرگومان `--keyboard` بعد از `--` نادیده
+  گرفته می‌شود.
+
+آزمایش واقعی روی ردمی نوت ۷ با اندروید ۱۰: با نصب همین بسته، تایپ روی
+صفحه‌کلید کامپیوتر عبارت‌های «شسیبل» و «سلام دنیا» را در برنامهٔ یادداشت گوشی
+نوشت و صفحه‌کلید اصلی گوشی هنگام خروج بازگردانده شد.
+
+| فایل | SHA-256 |
+| --- | --- |
+| `mirrordesk_1.3.2_amd64.deb` | `50436310ae8f51d112f9dbc58aefc360921fff234bc6e2088a3d6ccafa141d61` |
+
+بسته‌های ویندوز نسبت به نسخهٔ ۱.۳.۰ تغییری نکرده‌اند؛ این اصلاح فقط مخصوص
+لینوکس است.
+
+---
+
 # MirrorDesk 1.3.1
 
 Bilingual (English / Persian) Android screen mirroring and control for
