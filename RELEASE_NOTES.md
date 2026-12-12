@@ -1,3 +1,80 @@
+# MirrorDesk 1.3.3
+
+Bilingual (English / Persian) Android screen mirroring and control for
+**Windows and Linux**, built on scrcpy 5.0.1.
+
+---
+
+## English
+
+### What's fixed in 1.3.3
+
+- **Direct Persian typing now really lands in the editor.** The previous build
+  sent the characters and the phone answered "success" for every one of them
+  while the note stayed empty: the editor (MIUI notes uses a WebView) kept the
+  input connection of the keyboard that was selected before, and the text was
+  committed into that stale connection.
+  - The companion keyboard (now version 1.4) reads the text back from the
+    editor after committing it, and only reports success when the characters
+    are really there.
+  - When they are not, it asks the editor to rebuild its input connection and
+    retries, instead of losing the text.
+  - No clipboard is involved: you type and the characters appear.
+- The companion APK is built by a script that uses the SDK actually installed
+  and fails loudly, instead of silently reusing an old APK.
+
+Verified with the installed deb and companion 1.4 on a Redmi Note 7
+(Android 10): five Persian characters typed on the PC keyboard appeared in the
+phone's note editor directly.
+
+### Downloads
+
+| Asset | SHA-256 |
+| --- | --- |
+| `mirrordesk_1.3.3_amd64.deb` | `4945ba5635f5062089c88a2b4daaa8573b8b4e6d4d757728b7e993412b535bdc` |
+
+Windows assets are unchanged from 1.3.0 (the fix is in the Android companion
+and the Linux GUI).
+
+### Requirements
+
+- **Linux:** Debian/Ubuntu 64-bit, glibc 2.30+ (Ubuntu 20.04, 22.04, 24.04,
+  Debian 11+), X11 session for the embedded view (Wayland shows a separate
+  phone window)
+- **Windows:** unchanged from 1.2.0 (Windows 10/11 64-bit)
+- Android 5.0+ with USB debugging (audio: Android 11+)
+- Xiaomi/HyperOS: enable "Install via USB" so the companion can install
+
+---
+
+## فارسی
+
+### تغییرات نسخهٔ ۱.۳.۳
+
+- **تایپ مستقیم فارسی حالا واقعاً در ویرایشگر می‌نشیند.** نسخهٔ قبل کاراکترها
+  را می‌فرستاد و گوشی برای همهٔ آن‌ها «موفق» پاسخ می‌داد، ولی یادداشت خالی
+  می‌ماند؛ ویرایشگر یادداشت اتصال صفحه‌کلید قبلی را نگه می‌داشت و متن در
+  همان اتصال کهنه ثبت می‌شد.
+  - صفحه‌کلید همراه نسخهٔ ۱.۴ بعد از فرستادن متن، آن را از ویرایشگر پس
+    می‌خواند و فقط وقتی موفقیت گزارش می‌کند که کاراکترها واقعاً نوشته شده
+    باشند.
+  - اگر نوشته نشده باشند، از ویرایشگر می‌خواهد اتصال ورودی را دوباره بسازد و
+    دوباره تلاش می‌کند.
+  - هیچ کپی‌پیستی در کار نیست؛ تایپ می‌کنید و متن می‌آید.
+- بستهٔ صفحه‌کلید همراه با اسکریپتی ساخته می‌شود که از اس‌دی‌کی نصب‌شده
+  استفاده می‌کند و در صورت خطا صریح شکست می‌خورد.
+
+آزمایش واقعی روی ردمی نوت ۷ با اندروید ۱۰: پنج کاراکتر فارسی که روی
+صفحه‌کلید کامپیوتر تایپ شد، مستقیم در ویرایشگر یادداشت گوشی ظاهر شد.
+
+| فایل | SHA-256 |
+| --- | --- |
+| `mirrordesk_1.3.3_amd64.deb` | `4945ba5635f5062089c88a2b4daaa8573b8b4e6d4d757728b7e993412b535bdc` |
+
+بسته‌های ویندوز نسبت به نسخهٔ ۱.۳.۰ تغییری نکرده‌اند.
+
+---
+
 # MirrorDesk 1.3.2
 
 Bilingual (English / Persian) Android screen mirroring and control for
