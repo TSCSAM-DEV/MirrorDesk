@@ -1,3 +1,15 @@
+mirrordesk (1.3.3) stable; urgency=medium
+
+  * Direct Persian typing is reliable again. The companion keyboard (1.4)
+    now verifies every commit by reading the text back from the editor, and
+    asks the editor to rebuild its input connection when the text did not
+    arrive. MIUI's notes WebView used to keep the connection of the previous
+    keyboard and accept the text silently, so nothing appeared on screen.
+  * scripts/build_helper_apk.sh builds the companion APK from the SDK that
+    is actually installed, and fails loudly instead of reusing old artifacts.
+
+ -- tscsam <tscsam@digitkey.online>  Sat, 12 Dec 2026 21:00:00 +0330
+
 mirrordesk (1.3.2) stable; urgency=medium
 
   * Persian (and every non-Latin) typing now works: the scrcpy client is

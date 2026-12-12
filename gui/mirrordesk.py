@@ -65,11 +65,11 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "MirrorDesk"
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.3.3"
 SCRCPY_VERSION = "5.0.1"
 HELPER_PACKAGE = "com.scrcpy.bridge"
 HELPER_IME = "com.scrcpy.bridge/.ScrcpyImeService"
-HELPER_VERSION = "1.3"
+HELPER_VERSION = "1.4"
 PHONE_WINDOW_TITLE = "MirrorDesk-phone"
 
 LANGUAGE_EN = "en"

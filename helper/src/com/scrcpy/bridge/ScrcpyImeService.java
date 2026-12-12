@@ -53,6 +53,9 @@ public class ScrcpyImeService extends InputMethodService {
     private static final int COMMIT_MAX_ATTEMPTS = 8;
     private static final long COMMIT_RETRY_DELAY_MS = 100;
 
+    /** Time for the editor to rebuild its input connection after it reported a lost commit. */
+    private static final long REBIND_DELAY_MS = 150;
+
     // Clipboard files pushed by the client are transient; stale ones are cleaned by ClipboardStore.
 
     private static final AtomicReference<BridgeConfig> CONFIG = new AtomicReference<>();
@@ -268,6 +271,24 @@ public class ScrcpyImeService extends InputMethodService {
             } catch (Throwable t) {
                 Log.w(TAG, "Could not commit text", t);
             }
+
+            // commitText() returns without an error even when the connection belongs to an editor that is no longer
+            // on screen (MIUI's WebView keeps the connection of the previous keyboard). Reporting success there
+            // silently loses the text, so read it back and only acknowledge when the characters really arrived.
+            if (ok && !textLanded(ic, text)) {
+                Log.w(TAG, "commitText did not reach the editor: attempt=" + attempt
+                        + " chars=" + text.length());
+                ok = false;
+                if (attempt < COMMIT_MAX_ATTEMPTS) {
+                    // Ask the editor to rebuild its input connection, then try once more.
+                    refreshInputConnection(attempt);
+                    mainHandler.postDelayed(
+                            () -> commitTextAttempt(requestId, text, out, attempt + 1),
+                            REBIND_DELAY_MS);
+                    return;
+                }
+            }
+
             Log.i(TAG, "commitText: attempt=" + attempt + " ok=" + ok + " chars=" + text.length());
             if (requestId >= 0 && out != null) {
                 sendAck(out, requestId, ok);
@@ -285,6 +306,40 @@ public class ScrcpyImeService extends InputMethodService {
         Log.d(TAG, "No active input connection after " + (attempt + 1) + " attempts");
         if (requestId >= 0 && out != null) {
             sendAck(out, requestId, false);
+        }
+    }
+
+    /** True if the characters just committed are readable right before the cursor. */
+    private static boolean textLanded(InputConnection ic, String text) {
+        try {
+            CharSequence before = ic.getTextBeforeCursor(text.length(), 0);
+            if (before == null) {
+                // The editor does not expose its content: keep the commitText result, there is nothing to verify.
+                return true;
+            }
+            return before.toString().endsWith(text);
+        } catch (Throwable t) {
+            // A connection that throws while reading is exactly the stale case this check exists for.
+            Log.w(TAG, "Could not verify the committed text", t);
+            return false;
+        }
+    }
+
+    /**
+     * Make the focused editor create a fresh InputConnection.
+     *
+     * Hiding and showing the input again makes Android deliver onStartInput() to the editor, which is what a
+     * WebView needs before it accepts text from a newly selected keyboard.
+     */
+    private void refreshInputConnection(int attempt) {
+        try {
+            if (attempt % 2 == 0) {
+                requestHideSelf(0);
+            } else {
+                requestShowSelf(0);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not refresh the input connection", t);
         }
     }
 
